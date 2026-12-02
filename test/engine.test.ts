@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import poolFixture from "./fixtures/pool-trades-claudia.json";
 import txFixture from "./fixtures/jupiter-txs.json";
 import blockFixture from "./fixtures/block-476334932-signatures.json";
+import falseSandwich from "./fixtures/false-sandwich-476412044.json";
 import type { CgTrade } from "@/lib/sources/coingecko";
 import type { RpcTransaction } from "@/lib/sources/solana";
 import { findJupiterSwap } from "@/lib/engine/jupiter";
@@ -64,10 +65,9 @@ describe("market reference", () => {
 });
 
 describe("sandwich detection", () => {
-  // Real block order for slot 476334932: tXpQ… at 103, 5tmr… at 105, 2Gnk… at 452.
+  // Real block order for slot 476334932 (signatures in execution order).
   const order = (blockFixture as { result: { signatures: string[] } }).result.signatures;
-  const sig = (p: string) => order.find((s) => s.startsWith(p))!;
-  const mk = (tx: string, from: string, kind: "buy" | "sell"): CgTrade => ({
+  const mk = (tx: string, from: string, kind: "buy" | "sell", tokens = 1000): CgTrade => ({
     id: tx,
     type: "trade",
     attributes: {
@@ -76,27 +76,50 @@ describe("sandwich detection", () => {
       tx_hash: tx,
       tx_from_address: from,
       kind,
+      // buy: SOL -> token, sell: token -> SOL
+      from_token_amount: String(kind === "buy" ? 0.1 : tokens),
+      to_token_amount: String(kind === "buy" ? tokens : 0.1),
     },
   });
 
-  it("confirms buy-before / sell-after by the same wallet around the user", () => {
-    const user = mk(sig("5tmr2Eyv"), "VICTIM", "buy");
-    const pool = [mk(sig("tXpQSfPK"), "BOT", "buy"), user, mk(sig("2GnKqydG"), "BOT", "sell")];
+  it("confirms a tight, size-matched buy-before / sell-after around the user", () => {
+    const user = mk(order[105], "VICTIM", "buy");
+    const pool = [mk(order[104], "BOT", "buy"), user, mk(order[106], "BOT", "sell")];
     const s = detectSandwich(user, pool, order)!;
     expect(s.confirmed).toBe(true);
     expect(s.attacker).toBe("BOT");
+    expect(s.positions).toEqual({ front: 104, user: 105, back: 106 });
   });
 
-  it("does not confirm when the order doesn't wrap the user", () => {
-    const user = mk(sig("2GnKqydG"), "VICTIM", "buy"); // user is last
-    const pool = [mk(sig("tXpQSfPK"), "BOT", "buy"), mk(sig("5tmr2Eyv"), "BOT", "sell"), user];
+  it("does not confirm when the legs are far apart in the block", () => {
+    const user = mk(order[105], "VICTIM", "buy");
+    const pool = [mk(order[103], "BOT", "buy"), user, mk(order[452], "BOT", "sell")];
+    expect(detectSandwich(user, pool, order)?.confirmed).toBe(false);
+  });
+
+  it("does not confirm when the back-run doesn't unwind the front-run size", () => {
+    const user = mk(order[105], "VICTIM", "buy");
+    const pool = [mk(order[104], "BOT", "buy", 1000), user, mk(order[106], "BOT", "sell", 9000)];
+    expect(detectSandwich(user, pool, order)).toBeNull();
+  });
+
+  it("does not flag anything when the order doesn't wrap the user", () => {
+    const user = mk(order[452], "VICTIM", "buy");
+    const pool = [mk(order[103], "BOT", "buy"), mk(order[105], "BOT", "sell"), user];
     expect(detectSandwich(user, pool, order)).toBeNull();
   });
 
   it("flags only a candidate when block order is unavailable", () => {
-    const user = mk(sig("5tmr2Eyv"), "VICTIM", "buy");
-    const pool = [mk(sig("tXpQSfPK"), "BOT", "buy"), user, mk(sig("2GnKqydG"), "BOT", "sell")];
+    const user = mk(order[105], "VICTIM", "buy");
+    const pool = [mk(order[104], "BOT", "buy"), user, mk(order[106], "BOT", "sell")];
     expect(detectSandwich(user, pool)?.confirmed).toBe(false);
+  });
+
+  it("regression: a busy market maker trading around a user is not a sandwich (real slot 476412044)", () => {
+    // AgmLJB bought at #148 ($4.91) and sold at #447 ($41.70) around a $3.85 buy at #264.
+    const fx = falseSandwich as { trades: CgTrade[]; order: string[] };
+    const victim = fx.trades.find((t) => t.attributes.tx_from_address.startsWith("3c44NV"))!;
+    expect(detectSandwich(victim, fx.trades, fx.order)?.confirmed ?? false).toBe(false);
   });
 });
 
