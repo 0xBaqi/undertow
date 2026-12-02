@@ -10,9 +10,9 @@ export type WalletAnalysis = { wallet: string; from: string; to: string; trades:
 
 export async function analyzeWallet(
   wallet: string,
-  opts: { days?: number; maxTrades?: number; onProgress?: (msg: string) => void } = {},
+  opts: { days?: number; maxTrades?: number; concurrency?: number; onProgress?: (msg: string) => void } = {},
 ): Promise<WalletAnalysis> {
-  const { days = 7, maxTrades = 25, onProgress } = opts;
+  const { days = 7, maxTrades = 25, concurrency = 4, onProgress } = opts;
   const to = new Date();
   const from = new Date(to.getTime() - Math.min(days, 30) * 86_400_000);
 
@@ -36,24 +36,29 @@ export async function analyzeWallet(
     : undefined;
 
   const legs = legsByTx(trades);
-  const txCache = new Map<string, Awaited<ReturnType<typeof getTransaction>>>();
-  const results: TradeAutopsy[] = [];
-  // Sequential on purpose: keeps us well inside CoinGecko and RPC rate limits.
-  for (const [i, trade] of trades.entries()) {
-    const a = trade.attributes;
-    const ts = Date.parse(a.block_timestamp);
-    const [poolTrades, tx] = await Promise.all([
-      poolTradesInRange(a.pool_address!, new Date(ts - 3 * 60_000), new Date(ts + 60_000)).catch(() => [] as CgTrade[]),
-      txCache.has(a.tx_hash)
-        ? Promise.resolve(txCache.get(a.tx_hash)!)
-        : getTransaction(a.tx_hash).catch(() => null).then((tx) => (txCache.set(a.tx_hash, tx), tx)),
-    ]);
-    const sameSlot = poolTrades.filter((t) => t.attributes.block_number === a.block_number);
-    const needsOrder = sameSlot.some((t) => t.attributes.tx_from_address !== wallet);
-    const blockOrder = needsOrder ? await getBlockSignatures(a.block_number).catch(() => undefined) : undefined;
-    results.push(autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg: legs.get(trade.id) }));
-    onProgress?.(`analysed ${i + 1}/${trades.length}`);
-  }
+  const txCache = new Map<string, ReturnType<typeof getTransaction> extends Promise<infer R> ? Promise<R | null> : never>();
+  const results: TradeAutopsy[] = new Array(trades.length);
+  let done = 0;
+  // Small worker pool: fast enough for a page load, well inside CoinGecko (500/min) and RPC limits.
+  const queue = trades.map((t, i) => [t, i] as const);
+  const worker = async () => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      const [trade, i] = item;
+      const a = trade.attributes;
+      const ts = Date.parse(a.block_timestamp);
+      if (!txCache.has(a.tx_hash)) txCache.set(a.tx_hash, getTransaction(a.tx_hash).catch(() => null));
+      const [poolTrades, tx] = await Promise.all([
+        poolTradesInRange(a.pool_address!, new Date(ts - 3 * 60_000), new Date(ts + 60_000)).catch(() => [] as CgTrade[]),
+        txCache.get(a.tx_hash)!,
+      ]);
+      const sameSlot = poolTrades.filter((t) => t.attributes.block_number === a.block_number);
+      const needsOrder = sameSlot.some((t) => t.attributes.tx_from_address !== wallet);
+      const blockOrder = needsOrder ? await getBlockSignatures(a.block_number).catch(() => undefined) : undefined;
+      results[i] = autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg: legs.get(trade.id) });
+      onProgress?.(`analysed ${++done}/${trades.length}`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, trades.length) }, worker));
 
   return { wallet, from: from.toISOString(), to: to.toISOString(), trades: results, summary: summarize(results) };
 }
