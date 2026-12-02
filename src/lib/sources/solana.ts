@@ -54,7 +54,7 @@ async function rpc<T>(method: string, params: unknown[], retries = 2): Promise<T
 export function getTransaction(signature: string) {
   return rpc<RpcTransaction | null>("getTransaction", [
     signature,
-    { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+    { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" },
   ]);
 }
 
@@ -62,7 +62,7 @@ export function getTransaction(signature: string) {
 export async function getBlockSignatures(slot: number): Promise<string[]> {
   const block = await rpc<{ signatures: string[] } | null>("getBlock", [
     slot,
-    { encoding: "json", transactionDetails: "signatures", rewards: false, maxSupportedTransactionVersion: 0 },
+    { encoding: "json", transactionDetails: "signatures", rewards: false, maxSupportedTransactionVersion: 1 },
   ]);
   return block?.signatures ?? [];
 }
