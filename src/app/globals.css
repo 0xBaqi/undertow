@@ -195,7 +195,7 @@ a { color: inherit; }
 }
 .below > * { max-width: 72rem; margin-left: auto; margin-right: auto; }
 .below > article { max-width: 72rem; }
-.trades, .flags, .share { max-width: 52rem; }
+.trades, .flags, .share { max-width: 58rem; }
 
 .status {
   color: var(--kelp);
@@ -299,7 +299,7 @@ a { color: inherit; }
 .trades { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
 .trade {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 6.5rem 9.5rem 7.5rem;
+  grid-template-columns: 18px minmax(0, 1fr) 6.5rem 12rem 8rem;
   gap: 1rem;
   align-items: center;
   padding: 1rem 0;
@@ -315,11 +315,14 @@ a { color: inherit; }
 .trade a.tx { color: var(--kelp); font-size: 0.875rem; text-decoration: none; }
 .trade a.tx:hover { color: var(--foam); text-decoration: underline; }
 .trade .cause { color: var(--kelp); font-size: 0.875rem; }
+.trade .meta { display: flex; flex-direction: column; align-items: flex-end; gap: 0.15rem; }
+.trade .bot { color: var(--silt); font-size: 0.8125rem; }
+.trade .bot a { color: var(--kelp); }
 @media (max-width: 700px) {
   .trade { grid-template-columns: 18px 1fr auto; row-gap: 0.25rem; }
   .trade .num.size { display: none; }
   .trade .inline-size { display: inline; }
-  .trade .meta { grid-column: 2 / -1; display: flex; justify-content: space-between; gap: 1rem; }
+  .trade .meta { grid-column: 2 / -1; flex-direction: row; justify-content: space-between; gap: 1rem; }
 }
 
 .share { margin-top: 1.75rem; display: flex; gap: 1.5rem; flex-wrap: wrap; color: var(--kelp); font-size: 0.9375rem; }

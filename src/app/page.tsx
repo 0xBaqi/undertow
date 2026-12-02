@@ -57,6 +57,7 @@ function Sounding({ data }: { data: WalletAnalysis }) {
   const s = data.summary;
   const vol = s.volumeUsd || 1;
   const parts = [
+    ...(s.sandwichCostUsd > 0 ? [{ label: "Sandwich attacks (est.)", usd: s.sandwichCostUsd, color: "var(--flag-red)" }] : []),
     { label: "Worse-than-market fills", usd: s.marketCostUsd, color: "var(--foam)" },
     { label: "Network fees", usd: s.feesUsd, color: "var(--kelp)" },
     { label: "Priority tips", usd: s.tipsUsd, color: "var(--silt)" },
@@ -154,7 +155,12 @@ function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] 
         <small>{ago(row.time)}</small>
       </div>
       <div className="num">
-        {row.costPct === null ? (
+        {row.sandwich ? (
+          <>
+            <span className="worse">{usd(row.sandwich.estLossUsd)} lost, est.</span>
+            <small>bot took {usd(row.sandwich.botGainUsd)} from {row.sandwich.victims} {row.sandwich.victims === 1 ? "trade" : "trades"}</small>
+          </>
+        ) : row.costPct === null ? (
           <small>No earlier trades to compare</small>
         ) : (
           <>
@@ -171,6 +177,12 @@ function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] 
         <a className="tx" href={`https://solscan.io/tx/${row.tx}`} target="_blank" rel="noreferrer">
           View on Solscan<span className="sr-only"> (transaction {row.tx.slice(0, 8)})</span>
         </a>
+        {row.sandwich && (
+          <small className="bot">
+            Bot&apos;s <a href={`https://solscan.io/tx/${row.sandwich.frontTx}`} target="_blank" rel="noreferrer">buy</a> and{" "}
+            <a href={`https://solscan.io/tx/${row.sandwich.backTx}`} target="_blank" rel="noreferrer">sell</a>
+          </small>
+        )}
       </div>
     </li>
   );

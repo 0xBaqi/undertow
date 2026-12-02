@@ -233,9 +233,14 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const rank: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
 
   for (const t of autopsies) {
-    // Each leg's worse-than-market fill is a real cost in its own pool, so legs add up.
-    if (t.marketCostUsd !== null && t.marketCostUsd > 0) marketCostUsd += t.marketCostUsd;
-    if (t.cause === "SANDWICHED") sandwichCostUsd += Math.max(0, t.executionShortfallUsd ?? t.marketCostUsd ?? 0);
+    if (t.cause === "SANDWICHED" && t.sandwich?.estimatedLossUsd !== undefined) {
+      // For a sandwiched swap the pre-trade market comparison is unreliable (the price is being
+      // moved on purpose), so its cost is the estimated share of what the attacker took instead.
+      sandwichCostUsd += Math.max(0, t.sandwich.estimatedLossUsd);
+    } else if (t.marketCostUsd !== null && t.marketCostUsd > 0) {
+      // Each leg's worse-than-market fill is a real cost in its own pool, so legs add up.
+      marketCostUsd += t.marketCostUsd;
+    }
     feesUsd += t.networkFeeUsd; // zero on non-primary legs
     tipsUsd += t.tipUsd;
     txVolume.set(t.tx, Math.max(txVolume.get(t.tx) ?? 0, t.volumeUsd));
@@ -260,8 +265,8 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     sandwichCostUsd,
     feesUsd,
     tipsUsd,
-    // Sandwich cost is already inside market cost; don't count it twice.
-    totalCostUsd: marketCostUsd + feesUsd + tipsUsd,
+    // Sandwiched swaps contribute their sandwich loss instead of a market cost, so nothing is counted twice.
+    totalCostUsd: marketCostUsd + sandwichCostUsd + feesUsd + tipsUsd,
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,
     slippage: { typicalAllowedBps: pct(allowed, 0.5), p90UsedBps: p90, suggestedBps: suggested },

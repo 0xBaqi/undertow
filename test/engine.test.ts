@@ -67,7 +67,8 @@ describe("market reference", () => {
 describe("sandwich detection", () => {
   // Real block order for slot 476334932 (signatures in execution order).
   const order = (blockFixture as { result: { signatures: string[] } }).result.signatures;
-  const mk = (tx: string, from: string, kind: "buy" | "sell", tokens = 1000): CgTrade => ({
+  // buy: spends `sol` for `tokens`; sell: spends `tokens` for `sol`
+  const mk = (tx: string, from: string, kind: "buy" | "sell", tokens = 1000, sol = 0.1): CgTrade => ({
     id: tx,
     type: "trade",
     attributes: {
@@ -76,42 +77,49 @@ describe("sandwich detection", () => {
       tx_hash: tx,
       tx_from_address: from,
       kind,
-      // buy: SOL -> token, sell: token -> SOL
-      from_token_amount: String(kind === "buy" ? 0.1 : tokens),
-      to_token_amount: String(kind === "buy" ? tokens : 0.1),
+      volume_in_usd: String(sol * 100),
+      from_token_amount: String(kind === "buy" ? sol : tokens),
+      to_token_amount: String(kind === "buy" ? tokens : sol),
     },
   });
 
-  it("confirms a tight, size-matched buy-before / sell-after around the user", () => {
+  it("confirms a profitable, size-matched buy-before / sell-after around the user", () => {
     const user = mk(order[105], "VICTIM", "buy");
-    const pool = [mk(order[104], "BOT", "buy"), user, mk(order[106], "BOT", "sell")];
+    const pool = [mk(order[104], "BOT", "buy", 1000, 0.1), user, mk(order[106], "BOT", "sell", 1000, 0.105)];
     const s = detectSandwich(user, pool, order)!;
     expect(s.confirmed).toBe(true);
     expect(s.attacker).toBe("BOT");
     expect(s.positions).toEqual({ front: 104, user: 105, back: 106 });
+    expect(s.attackerGainUsd).toBeCloseTo(0.5, 5); // 0.005 SOL at $100
   });
 
-  it("does not confirm when the legs are far apart in the block", () => {
+  it("confirms even when the legs are far apart in the same slot (Solscan's single-slot definition)", () => {
+    const user = mk(order[200], "VICTIM", "buy");
+    const pool = [mk(order[103], "BOT", "buy", 1000, 0.1), user, mk(order[452], "BOT", "sell", 1000, 0.12)];
+    expect(detectSandwich(user, pool, order)?.confirmed).toBe(true);
+  });
+
+  it("does not confirm when the round trip lost the 'attacker' money", () => {
     const user = mk(order[105], "VICTIM", "buy");
-    const pool = [mk(order[103], "BOT", "buy"), user, mk(order[452], "BOT", "sell")];
+    const pool = [mk(order[104], "BOT", "buy", 1000, 0.1), user, mk(order[106], "BOT", "sell", 1000, 0.09)];
     expect(detectSandwich(user, pool, order)?.confirmed).toBe(false);
   });
 
   it("does not confirm when the back-run doesn't unwind the front-run size", () => {
     const user = mk(order[105], "VICTIM", "buy");
-    const pool = [mk(order[104], "BOT", "buy", 1000), user, mk(order[106], "BOT", "sell", 9000)];
+    const pool = [mk(order[104], "BOT", "buy", 1000), user, mk(order[106], "BOT", "sell", 9000, 2)];
     expect(detectSandwich(user, pool, order)).toBeNull();
   });
 
   it("does not flag anything when the order doesn't wrap the user", () => {
     const user = mk(order[452], "VICTIM", "buy");
-    const pool = [mk(order[103], "BOT", "buy"), mk(order[105], "BOT", "sell"), user];
+    const pool = [mk(order[103], "BOT", "buy"), mk(order[105], "BOT", "sell", 1000, 0.2), user];
     expect(detectSandwich(user, pool, order)).toBeNull();
   });
 
   it("flags only a candidate when block order is unavailable", () => {
     const user = mk(order[105], "VICTIM", "buy");
-    const pool = [mk(order[104], "BOT", "buy"), user, mk(order[106], "BOT", "sell")];
+    const pool = [mk(order[104], "BOT", "buy"), user, mk(order[106], "BOT", "sell", 1000, 0.105)];
     expect(detectSandwich(user, pool)?.confirmed).toBe(false);
   });
 
@@ -242,5 +250,48 @@ describe("toRaw", () => {
     expect(toRaw("0.283796391", 9)).toBe(283_796_391n);
     expect(toRaw("12", 6)).toBe(12_000_000n);
     expect(toRaw("1.1234567891", 6)).toBe(1_123_456n); // extra precision truncated
+  });
+});
+
+import realSandwich from "./fixtures/real-sandwich-bag-476441129.json";
+
+describe("real sandwich (BAG/SOL, slot 476441129)", () => {
+  const fx = realSandwich as unknown as { trades: CgTrade[]; order: string[] };
+  const attackerTrades = (w: string) => fx.trades.filter((t) => t.attributes.tx_from_address === w);
+
+  it("confirms the victims between the bot's buy and sell, and the bot profited", () => {
+    const confirmed = fx.trades
+      .map((t) => ({ t, s: detectSandwich(t, fx.trades, fx.order) }))
+      .filter((x) => x.s?.confirmed);
+    expect(confirmed.length).toBeGreaterThanOrEqual(10);
+    const attacker = confirmed[0].s!.attacker;
+    expect(confirmed.every((x) => x.s!.attacker === attacker)).toBe(true);
+    expect(confirmed[0].s!.attackerGainUsd!).toBeGreaterThan(0);
+    // every victim sits between the front-run and back-run
+    for (const { s } of confirmed) expect(s!.positions!.front < s!.positions!.user && s!.positions!.user < s!.positions!.back).toBe(true);
+    // and the attacker is never reported as its own victim
+    expect(confirmed.some((x) => x.t.attributes.tx_from_address === attacker)).toBe(false);
+    expect(attackerTrades(attacker).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("marks the victim's swap as SANDWICHED in the autopsy", () => {
+    const victim = fx.trades.find((t) => detectSandwich(t, fx.trades, fx.order)?.confirmed)!;
+    const r = autopsyTrade({ trade: victim, poolTrades: fx.trades, tx: null, blockOrder: fx.order });
+    expect(r.cause).toBe("SANDWICHED");
+  });
+});
+
+describe("sandwich loss in the totals (real BAG slot)", () => {
+  const fx = realSandwich as unknown as { trades: CgTrade[]; order: string[] };
+  it("splits the bot's gain across its victims by size and counts it once", () => {
+    const victims = fx.trades.filter((t) => detectSandwich(t, fx.trades, fx.order)?.confirmed);
+    const results = victims.map((t) => autopsyTrade({ trade: t, poolTrades: fx.trades, tx: null, blockOrder: fx.order }));
+    const gain = results[0].sandwich!.attackerGainUsd!;
+    const shares = results.reduce((a, r) => a + (r.sandwich!.estimatedLossUsd ?? 0), 0);
+    expect(shares).toBeCloseTo(gain, 6); // the shares add back up to what the bot took
+    const one = summarize([results[0]]);
+    expect(one.sandwichCostUsd).toBeCloseTo(results[0].sandwich!.estimatedLossUsd!, 9);
+    expect(one.totalCostUsd).toBeCloseTo(one.sandwichCostUsd + one.feesUsd + one.tipsUsd, 9);
+    expect(one.marketCostUsd).toBe(0);
   });
 });

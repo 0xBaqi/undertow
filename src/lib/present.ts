@@ -21,6 +21,7 @@ export type Row = {
   allowedBps: number | null;
   limitSource: "jupiter" | "pumpswap" | null;
   sandwiched: boolean;
+  sandwich: { estLossUsd: number; botGainUsd: number; victims: number; frontTx: string; backTx: string } | null;
   cause: Cause;
 };
 
@@ -40,6 +41,12 @@ export function rowsByTx(trades: TradeAutopsy[]): Row[] {
     const volumeUsd = Math.max(...legs.map((l) => l.volumeUsd));
     const costUsd = priced.length ? priced.reduce((a, l) => a + (l.marketCostUsd ?? 0), 0) : null;
     const primary = legs.find((l) => l.legIndex === 0) ?? legs[0];
+    const sw = legs.find((l) => l.cause === "SANDWICHED" && l.sandwich?.estimatedLossUsd !== undefined)?.sandwich ?? null;
+    const sandwich = sw
+      ? { estLossUsd: sw.estimatedLossUsd!, botGainUsd: sw.attackerGainUsd ?? 0, victims: sw.victimCount ?? 1, frontTx: sw.frontRunTx, backTx: sw.backRunTx }
+      : null;
+    // A sandwiched swap's cost is its estimated share of what the bot took (see engine/sandwich.ts).
+    const shownCost = sandwich ? sandwich.estLossUsd : costUsd;
     rows.push({
       tx: primary.tx,
       time: primary.time,
@@ -47,11 +54,12 @@ export function rowsByTx(trades: TradeAutopsy[]): Row[] {
       inputMint: input,
       outputMint: output,
       volumeUsd,
-      costUsd,
-      costPct: costUsd !== null && volumeUsd > 0 ? (costUsd / volumeUsd) * 100 : null,
+      costUsd: shownCost,
+      costPct: shownCost !== null && volumeUsd > 0 ? (shownCost / volumeUsd) * 100 : null,
       allowedBps: primary.limit?.allowedBps ?? null,
       limitSource: primary.limit?.source ?? null,
       sandwiched: legs.some((l) => l.cause === "SANDWICHED"),
+      sandwich,
       cause: legs.map((l) => l.cause).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0],
     });
   }
