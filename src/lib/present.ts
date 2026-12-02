@@ -1,0 +1,103 @@
+// Turns engine output into what the page says. No new numbers are created here.
+
+import type { WalletAnalysis } from "./analyze";
+import type { Cause, TradeAutopsy } from "./engine/autopsy";
+
+export const QUOTE_LIKE = new Set([
+  "So11111111111111111111111111111111111111112", // SOL
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+]);
+
+export type Row = {
+  tx: string;
+  time: string;
+  hops: number;
+  inputMint: string;
+  outputMint: string;
+  volumeUsd: number;
+  costUsd: number | null;
+  costPct: number | null;
+  allowedBps: number | null;
+  limitSource: "jupiter" | "pumpswap" | null;
+  sandwiched: boolean;
+  cause: Cause;
+};
+
+const WORST: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
+
+/** One row per transaction, legs of a multi-hop swap merged. */
+export function rowsByTx(trades: TradeAutopsy[]): Row[] {
+  const groups = new Map<string, TradeAutopsy[]>();
+  for (const t of trades) groups.set(t.tx, [...(groups.get(t.tx) ?? []), t]);
+  const rows: Row[] = [];
+  for (const legs of groups.values()) {
+    const outs = new Set(legs.map((l) => l.toToken));
+    const ins = new Set(legs.map((l) => l.fromToken));
+    const input = legs.find((l) => !outs.has(l.fromToken))?.fromToken ?? legs[0].fromToken;
+    const output = legs.find((l) => !ins.has(l.toToken))?.toToken ?? legs[legs.length - 1].toToken;
+    const priced = legs.filter((l) => l.marketCostUsd !== null);
+    const volumeUsd = Math.max(...legs.map((l) => l.volumeUsd));
+    const costUsd = priced.length ? priced.reduce((a, l) => a + (l.marketCostUsd ?? 0), 0) : null;
+    const primary = legs.find((l) => l.legIndex === 0) ?? legs[0];
+    rows.push({
+      tx: primary.tx,
+      time: primary.time,
+      hops: legs.length,
+      inputMint: input,
+      outputMint: output,
+      volumeUsd,
+      costUsd,
+      costPct: costUsd !== null && volumeUsd > 0 ? (costUsd / volumeUsd) * 100 : null,
+      allowedBps: primary.limit?.allowedBps ?? null,
+      limitSource: primary.limit?.source ?? null,
+      sandwiched: legs.some((l) => l.cause === "SANDWICHED"),
+      cause: legs.map((l) => l.cause).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0],
+    });
+  }
+  return rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+}
+
+export const FLAG: Record<Cause, { color: string; label: string; word: string }> = {
+  CLEAN: { color: "var(--flag-green)", label: "Calm", word: "calm" },
+  LOOSE_SLIPPAGE: { color: "var(--flag-yellow)", label: "Loose slippage", word: "caution" },
+  HIGH_IMPACT: { color: "var(--flag-red)", label: "Moved the price", word: "hazard" },
+  SANDWICHED: { color: "var(--flag-red)", label: "Sandwiched", word: "hazard" },
+  FAILED: { color: "var(--silt)", label: "Failed", word: "failed" },
+};
+
+export function flagCounts(rows: Row[]) {
+  const c = { calm: 0, caution: 0, hazard: 0 };
+  for (const r of rows) {
+    if (r.cause === "CLEAN") c.calm++;
+    else if (r.cause === "LOOSE_SLIPPAGE") c.caution++;
+    else if (r.cause !== "FAILED") c.hazard++;
+  }
+  return c;
+}
+
+export function usd(n: number, opts: { sign?: boolean } = {}) {
+  const abs = Math.abs(n);
+  const digits = abs > 0 && abs < 1 ? 2 : abs < 1000 ? 2 : 0;
+  const s = abs < 0.01 && abs > 0 ? "<$0.01" : abs.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return opts.sign && n < 0 ? `−${s}` : s;
+}
+
+export const pct = (n: number, digits = 2) => `${Math.abs(n) < 0.01 && n !== 0 ? "<0.01" : Math.abs(n).toFixed(digits)}%`;
+export const bpsToPct = (bps: number) => `${Number((bps / 100).toFixed(bps >= 1000 ? 1 : 2))}%`;
+
+export function ago(iso: string, now = Date.now()) {
+  const s = Math.max(0, (now - Date.parse(iso)) / 1000);
+  if (s < 90) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+export function describe(row: Row, tokens: WalletAnalysis["tokens"]) {
+  const sym = (m: string) => tokens[m]?.symbol ?? `${m.slice(0, 4)}…`;
+  if (QUOTE_LIKE.has(row.outputMint) && !QUOTE_LIKE.has(row.inputMint)) {
+    return { verb: "Sold", main: sym(row.inputMint), rest: `for ${sym(row.outputMint)}` };
+  }
+  return { verb: "Bought", main: sym(row.outputMint), rest: `with ${sym(row.inputMint)}` };
+}

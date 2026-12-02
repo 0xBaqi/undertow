@@ -1,12 +1,21 @@
 // Orchestrates a wallet analysis: CoinGecko trades -> per-trade pool context, tx, block order -> autopsy.
 // Server-only (uses the CoinGecko key).
 
-import { poolTradesInRange, walletTrades, type CgTrade } from "./sources/coingecko";
+import { poolTradesInRange, tokensMulti, walletTrades, type CgTrade, type TokenMeta } from "./sources/coingecko";
 import { getBlockSignatures, getTransaction } from "./sources/solana";
 import { autopsyTrade, legsByTx, summarize, type TradeAutopsy, type WalletSummary } from "./engine/autopsy";
 import { WSOL } from "./engine/txcosts";
 
-export type WalletAnalysis = { wallet: string; from: string; to: string; trades: TradeAutopsy[]; summary: WalletSummary };
+export type WalletAnalysis = {
+  wallet: string;
+  from: string;
+  to: string;
+  /** total swaps CoinGecko returned for the window, before limiting */
+  totalTradesInWindow: number;
+  trades: TradeAutopsy[];
+  summary: WalletSummary;
+  tokens: Record<string, TokenMeta>;
+};
 
 export async function analyzeWallet(
   wallet: string,
@@ -60,5 +69,10 @@ export async function analyzeWallet(
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, trades.length) }, worker));
 
-  return { wallet, from: from.toISOString(), to: to.toISOString(), trades: results, summary: summarize(results) };
+  const mints = [...new Set(trades.flatMap((t) => [t.attributes.from_token_address, t.attributes.to_token_address]))];
+  const tokens = await tokensMulti(mints).catch(() => ({}));
+  return {
+    wallet, from: from.toISOString(), to: to.toISOString(), totalTradesInWindow: mine.length,
+    trades: results, summary: summarize(results), tokens,
+  };
 }

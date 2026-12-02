@@ -20,6 +20,8 @@ export type TradeAutopsy = {
   time: string;
   pool?: string;
   kind: "buy" | "sell";
+  fromToken: string;
+  toToken: string;
   volumeUsd: number;
   /** Worse-than-market fill vs the pool's pre-trade price (fee + impact + MEV + slippage). */
   marketCostUsd: number | null;
@@ -150,6 +152,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     time: a.block_timestamp,
     pool: a.pool_address,
     kind: a.kind,
+    fromToken: a.from_token_address,
+    toToken: a.to_token_address,
     volumeUsd,
     marketCostUsd,
     marketCostPct,

@@ -108,3 +108,21 @@ export function poolOhlcv(pool: string, timeframe: "second" | "minute" | "hour",
     { before_timestamp: beforeTs, limit, include_empty_intervals: true },
   );
 }
+
+export type TokenMeta = { symbol: string; name: string; image?: string };
+
+/** Symbols and names for up to 30 tokens in one call. */
+export async function tokensMulti(addresses: string[]): Promise<Record<string, TokenMeta>> {
+  const out: Record<string, TokenMeta> = {};
+  for (let i = 0; i < addresses.length; i += 30) {
+    const chunk = addresses.slice(i, i + 30);
+    const res = await get<{ data: { attributes: { address: string; symbol: string; name: string; image_url?: string } }[] }>(
+      `/onchain/networks/${NETWORK}/tokens/multi/${chunk.join(",")}`,
+    );
+    for (const t of res.data) {
+      const a = t.attributes;
+      out[a.address] = { symbol: a.symbol, name: a.name, image: a.image_url && a.image_url !== "missing.png" ? a.image_url : undefined };
+    }
+  }
+  return out;
+}

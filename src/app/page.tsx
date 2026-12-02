@@ -1,103 +1,364 @@
-import Image from "next/image";
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { WalletAnalysis } from "@/lib/analyze";
+import { ago, bpsToPct, describe, FLAG, flagCounts, pct, rowsByTx, usd, type Row } from "@/lib/present";
+
+const EXAMPLE_WALLET = "FRx6NVCuciWmEjHA8veHMWP63uUR39mjDNyDxogtHcdk";
+
+type State =
+  | { kind: "idle" }
+  | { kind: "loading"; wallet: string }
+  | { kind: "error"; message: string }
+  | { kind: "done"; data: WalletAnalysis };
+
+function Mark() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <rect width="64" height="64" rx="15" fill="#0B2A33" />
+      <path d="M10 24c5.5-4.5 10-4.5 15.5 0s10 4.5 15.5 0 9-4.5 13 -1" fill="none" stroke="#EEF5F2" strokeWidth="5" strokeLinecap="round" />
+      <path d="M10 40c5.5 5 10 5 15.5 0s10-5 15.5 0 9 5 13 1" fill="none" stroke="#F0503C" strokeWidth="7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Pennant({ color }: { color: string }) {
+  return (
+    <svg className="pennant" viewBox="0 0 14 16" aria-hidden="true">
+      <rect x="0" y="0" width="1.6" height="16" rx="0.8" fill="var(--kelp)" />
+      <path d="M1.6 1h11.4l-3 3.5 3 3.5H1.6z" fill={color} />
+    </svg>
+  );
+}
+
+function Surface({ moving }: { moving: boolean }) {
+  // The waterline between the question and the answer.
+  return (
+    <svg className={`surface${moving ? " moving" : ""}`} viewBox="0 0 1440 28" preserveAspectRatio="none" aria-hidden="true">
+      <g className="wave">
+        <path
+          d="M0 14 Q30 4 60 14 T120 14 T180 14 T240 14 T300 14 T360 14 T420 14 T480 14 T540 14 T600 14 T660 14 T720 14 T780 14 T840 14 T900 14 T960 14 T1020 14 T1080 14 T1140 14 T1200 14 T1260 14 T1320 14 T1380 14 T1440 14 T1500 14 T1560 14 V28 H0 Z"
+          fill="currentColor"
+        />
+        <path
+          className="crest"
+          d="M0 14 Q30 4 60 14 T120 14 T180 14 T240 14 T300 14 T360 14 T420 14 T480 14 T540 14 T600 14 T660 14 T720 14 T780 14 T840 14 T900 14 T960 14 T1020 14 T1080 14 T1140 14 T1200 14 T1260 14 T1320 14 T1380 14 T1440 14 T1500 14 T1560 14"
+          fill="none"
+          strokeWidth="1.5"
+          vectorEffect="non-scaling-stroke"
+        />
+      </g>
+    </svg>
+  );
+}
+
+function Sounding({ data }: { data: WalletAnalysis }) {
+  const s = data.summary;
+  const vol = s.volumeUsd || 1;
+  const parts = [
+    { label: "Worse-than-market fills", usd: s.marketCostUsd, color: "var(--foam)" },
+    { label: "Network fees", usd: s.feesUsd, color: "var(--kelp)" },
+    { label: "Priority tips", usd: s.tipsUsd, color: "var(--silt)" },
+  ];
+  const totalPct = (s.totalCostUsd / vol) * 100;
+  // Fit the scale to the reading so the sounding fills most of the depth.
+  const steps = [0.5, 1, 1.5, 2, 3, 5, 10, 20, 50];
+  const maxPct = steps.find((x) => x >= totalPct * 1.15) ?? Math.ceil(totalPct);
+  const step = maxPct <= 1 ? 0.25 : maxPct <= 2 ? 0.5 : maxPct <= 5 ? 1 : maxPct / 5;
+  const ticks = Array.from({ length: Math.round(maxPct / step) }, (_, i) => Number(((i + 1) * step).toFixed(2)));
+  return (
+    <div className="sounding">
+      <div className="scale" role="img" aria-label={`Total cost ${pct(totalPct)} of volume`}>
+        {ticks.map((t) => (
+          <div key={t} className="tick" style={{ top: `${(t / maxPct) * 100}%` }}>
+            <span>{t}%</span>
+            <i />
+          </div>
+        ))}
+        <div className="shaft">
+          {parts.map((p) => (
+            <div key={p.label} className="seg" style={{ height: `${Math.max(0, ((p.usd / vol) * 100) / maxPct) * 100}%`, background: p.color }} />
+          ))}
+        </div>
+      </div>
+      <dl>
+        {parts.map((p) => (
+          <div key={p.label}>
+            <span className="swatch" style={{ background: p.color }} />
+            <dt>{p.label}</dt>
+            <dd>{usd(p.usd)}</dd>
+          </div>
+        ))}
+        <div className="total">
+          <span />
+          <dt>Total, {pct(totalPct)} of volume</dt>
+          <dd>{usd(s.totalCostUsd)}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+function Fix({ data }: { data: WalletAnalysis }) {
+  const { typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggest } = data.summary.slippage;
+  if (allowed !== null && suggest !== null && used !== null && allowed > suggest * 1.5) {
+    return (
+      <section className="fix" aria-labelledby="fix-h">
+        <h2 id="fix-h">Set your slippage to {bpsToPct(suggest)}</h2>
+        <p>
+          You usually allow <b>{bpsToPct(allowed)}</b>. Your fills never needed more than <b>{bpsToPct(used)}</b>.
+        </p>
+        <p>
+          A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
+        </p>
+      </section>
+    );
+  }
+  if (allowed !== null) {
+    return (
+      <section className="fix calm" aria-labelledby="fix-h">
+        <h2 id="fix-h">Your slippage setting looks right</h2>
+        <p>
+          You usually allow <b>{bpsToPct(allowed)}</b>{used !== null ? <>, and your fills needed up to <b>{bpsToPct(used)}</b></> : null}. Keep it there.
+        </p>
+      </section>
+    );
+  }
+  return (
+    <section className="fix unknown" aria-labelledby="fix-h">
+      <h2 id="fix-h">Your trading app sets your slippage</h2>
+      <p>
+        These swaps went through apps that keep the slippage setting off-chain, so it can&apos;t be read here. Check it in your app: most swaps need less than 2%.
+      </p>
+    </section>
+  );
+}
+
+function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] }) {
+  const d = describe(row, tokens);
+  const flag = FLAG[row.cause];
+  return (
+    <li className="trade">
+      <Pennant color={flag.color} />
+      <div className="what">
+        <b>{d.verb} {d.main}</b> <span style={{ color: "var(--kelp)" }}>{d.rest}</span>
+        <small>
+          {flag.label}
+          {row.hops > 1 ? `, ${row.hops} hops` : ""}
+          <span className="inline-size">, {usd(row.volumeUsd)}, {ago(row.time)}</span>
+        </small>
+      </div>
+      <div className="num size">
+        {usd(row.volumeUsd)}
+        <small>{ago(row.time)}</small>
+      </div>
+      <div className="num">
+        {row.costPct === null ? (
+          <small>No earlier trades to compare</small>
+        ) : (
+          <>
+            <span className={row.costPct > 0 ? "worse" : "better"}>
+              {pct(row.costPct)} {row.costPct > 0 ? "worse" : "better"}
+            </span>
+            <small>
+              {row.allowedBps !== null ? `${bpsToPct(row.allowedBps)} allowed` : "limit set in app"}
+            </small>
+          </>
+        )}
+      </div>
+      <div className="meta">
+        <a className="tx" href={`https://solscan.io/tx/${row.tx}`} target="_blank" rel="noreferrer">
+          View on Solscan<span className="sr-only"> (transaction {row.tx.slice(0, 8)})</span>
+        </a>
+      </div>
+    </li>
+  );
+}
+
+function Report({ data }: { data: WalletAnalysis }) {
+  const s = data.summary;
+  const rows = useMemo(() => rowsByTx(data.trades), [data.trades]);
+  const flags = flagCounts(rows);
+  const [copied, setCopied] = useState(false);
+  const costPct = s.volumeUsd > 0 ? (s.totalCostUsd / s.volumeUsd) * 100 : 0;
+
+  if (rows.length === 0) {
+    return (
+      <p className="status">
+        <strong>No swaps from this wallet in the last 7 days.</strong> Undertow reads Solana DEX swaps. Try a wallet that traded this week.
+      </p>
+    );
+  }
+
+  return (
+    <article aria-live="polite">
+      <div className="verdict">
+        <p className="lead">Your last {s.trades === 1 ? "swap" : `${s.trades} swaps`} cost you</p>
+        <p className="amount">{usd(s.totalCostUsd)}</p>
+        <p className="lead">more than the market.</p>
+        <p className="context">
+          That&apos;s <b>{pct(costPct)}</b> on top of <b>{usd(s.volumeUsd)}</b> in swaps
+          {data.totalTradesInWindow > s.trades ? `, the latest ${s.trades} from the last 7 days` : " in the last 7 days"}. Each swap is compared with what
+          the same pool was trading at just before you, using CoinGecko trade data.
+        </p>
+      </div>
+
+      <div className="reading">
+        <Sounding data={data} />
+        <Fix data={data} />
+      </div>
+
+      <div className="flags" aria-label="Swaps by outcome">
+        <span><Pennant color="var(--flag-green)" /> <b>{flags.calm}</b> calm</span>
+        <span><Pennant color="var(--flag-yellow)" /> <b>{flags.caution}</b> loose slippage</span>
+        <span><Pennant color="var(--flag-red)" /> <b>{flags.hazard}</b> {s.sandwichedCount ? `hazard, ${s.sandwichedCount} sandwiched` : "moved the price"}</span>
+      </div>
+
+      <ul className="trades">
+        {rows.map((r) => <TradeRow key={r.tx} row={r} tokens={data.tokens} />)}
+      </ul>
+
+      <div className="share">
+        <button
+          className="linklike"
+          onClick={async () => {
+            await navigator.clipboard?.writeText(window.location.href).catch(() => {});
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          }}
+        >
+          {copied ? "Link copied" : "Copy link to this report"}
+        </button>
+        <a href={`https://solscan.io/account/${data.wallet}`} target="_blank" rel="noreferrer">View wallet on Solscan</a>
+      </div>
+    </article>
+  );
+}
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const [input, setInput] = useState("");
+  const [state, setState] = useState<State>({ kind: "idle" });
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+  const run = useCallback(async (wallet: string) => {
+    const w = wallet.trim();
+    if (!w) return;
+    setInput(w);
+    setState({ kind: "loading", wallet: w });
+    const url = new URL(window.location.href);
+    url.searchParams.set("wallet", w);
+    window.history.replaceState(null, "", url);
+    try {
+      const res = await fetch(`/api/analyze?wallet=${encodeURIComponent(w)}`);
+      const body = await res.json();
+      if (!res.ok) setState({ kind: "error", message: body.error ?? "Something went wrong. Try again." });
+      else setState({ kind: "done", data: body });
+    } catch {
+      setState({ kind: "error", message: "Couldn't reach Undertow. Check your connection and try again." });
+    }
+  }, []);
+
+  useEffect(() => {
+    const w = new URLSearchParams(window.location.search).get("wallet");
+    // Shared report links open straight to the result.
+    if (w) run(w);
+  }, [run]);
+
+  const loading = state.kind === "loading";
+
+  return (
+    <>
+      <div className="air">
+        <header className="masthead">
+          <Link className="brand" href="/">
+            <Mark />
+            undertow
+          </Link>
+          <nav>
+            <a href="#how">How it works</a>
+          </nav>
+        </header>
+
+        <section className={`ask${state.kind === "idle" ? "" : " compact"}`}>
+          <h1>See what your Solana trades really cost.</h1>
+          <p className="lede">
+            Paste a wallet. Undertow prices every swap against the market at the moment it happened, and shows what you paid on top.
+          </p>
+          <form
+            className="lookup"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(input);
+            }}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
+            <label htmlFor="wallet" className="sr-only">Solana wallet address</label>
+            <input
+              id="wallet"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Solana wallet address"
+              autoComplete="off"
+              spellCheck={false}
+              inputMode="text"
             />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
+            <button className="button" type="submit" disabled={loading}>
+              {loading ? "Checking…" : "Check wallet"}
+            </button>
+          </form>
+          <p className="try">
+            No wallet handy?{" "}
+            <button className="linklike" type="button" onClick={() => run(EXAMPLE_WALLET)} disabled={loading}>
+              Try an example wallet
+            </button>
+          </p>
+        </section>
+      </div>
+
+      <Surface moving={loading} />
+
+      <main className="below">
+        {state.kind === "loading" && (
+          <p className="status" role="status">
+            <strong>Checking the last 7 days of swaps.</strong> Each one is priced against its pool&apos;s trades just before it. This takes about 15 seconds.
+          </p>
+        )}
+        {state.kind === "error" && (
+          <p className="status error" role="alert">
+            <strong>{state.message}</strong>
+          </p>
+        )}
+        {state.kind === "done" && <Report data={state.data} />}
+
+        <section className="how" id="how" aria-labelledby="how-h">
+          <h2 id="how-h">How it works</h2>
+          <div>
+            <h3>Your swaps, priced against the market</h3>
+            <p>
+              Undertow pulls your recent swaps from CoinGecko, then looks at the trades in the same pool just before yours. The gap between that price and
+              yours is what the trade really cost.
+            </p>
+          </div>
+          <div>
+            <h3>The slippage you allowed</h3>
+            <p>
+              For swaps through Jupiter and PumpSwap, the limit you set is written into the transaction. Undertow reads it and compares it with what your
+              fills actually needed.
+            </p>
+          </div>
+          <div>
+            <h3>Sandwiches, only when proven</h3>
+            <p>
+              A swap is marked sandwiched only when the same wallet traded right before and right after it in the block, in matching size. Busy bots
+              nearby don&apos;t count.
+            </p>
+          </div>
+        </section>
+
+        <p className="colophon">
+          Market data from the <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko API</a>. Transactions from Solana.
+          Undertow reads public data only and never asks you to connect a wallet.
+        </p>
       </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+    </>
   );
 }

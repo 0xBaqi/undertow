@@ -6,7 +6,7 @@ Paste a wallet. Undertow prices every swap against the market at the moment it h
 
 Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track.
 
-> Status: engine in progress. UI not built yet.
+> Status: working end to end. Paste any Solana wallet to get its report.
 
 ## How it works
 
