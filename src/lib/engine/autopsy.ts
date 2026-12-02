@@ -4,6 +4,7 @@
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
 import { findJupiterSwap, type JupiterSwap } from "./jupiter";
+import { findPumpSwap, limitPrice } from "./pumpswap";
 import { costVsMarket, marketReference, quoteUsd, type MarketReference } from "./market";
 import { detectSandwich, type Sandwich } from "./sandwich";
 import { ownerMintDelta, txCosts, WSOL } from "./txcosts";
@@ -12,6 +13,9 @@ export type Cause = "SANDWICHED" | "HIGH_IMPACT" | "LOOSE_SLIPPAGE" | "FAILED" |
 
 export type TradeAutopsy = {
   tx: string;
+  /** Position of this leg within a multi-hop swap, and how many legs the tx has. */
+  legIndex: number;
+  legCount: number;
   slot: number;
   time: string;
   pool?: string;
@@ -27,6 +31,12 @@ export type TradeAutopsy = {
   executionShortfallUsd: number | null;
   /** Slippage the fill actually used, in bps of the quote. */
   usedSlippageBps: number | null;
+  /**
+   * The slippage the user allowed, when it can be read on-chain.
+   * jupiter: relative to Jupiter's quote. pumpswap: worst accepted price vs the market reference.
+   * null: the limit lives in the trading app/router and isn't visible.
+   */
+  limit: { source: "jupiter" | "pumpswap"; allowedBps: number } | null;
   networkFeeUsd: number;
   tipUsd: number;
   sandwich: Sandwich | null;
@@ -40,10 +50,30 @@ export type AutopsyInput = {
   blockOrder?: string[];
   /** SOL/USD at trade time. Taken from the trade itself when SOL is one side. */
   solUsd?: number;
+  /**
+   * Multi-hop swaps (token -> SOL -> USDC) show up as one CoinGecko trade per leg, all in one tx.
+   * Fees, tips and the quote check belong to the tx, so they're attributed to leg 0 only.
+   */
+  leg?: { index: number; count: number; outputMint: string };
 };
+
+/** Group a wallet's trades into transactions and describe each leg. */
+export function legsByTx(trades: CgTrade[]): Map<string, { index: number; count: number; outputMint: string }> {
+  const groups = new Map<string, CgTrade[]>();
+  for (const t of trades) groups.set(t.attributes.tx_hash, [...(groups.get(t.attributes.tx_hash) ?? []), t]);
+  const out = new Map<string, { index: number; count: number; outputMint: string }>();
+  for (const legs of groups.values()) {
+    // Final output: a leg's output that no other leg spends.
+    const spent = new Set(legs.map((l) => l.attributes.from_token_address));
+    const final = legs.find((l) => !spent.has(l.attributes.to_token_address)) ?? legs[legs.length - 1];
+    legs.forEach((l, i) => out.set(l.id, { index: i, count: legs.length, outputMint: final.attributes.to_token_address }));
+  }
+  return out;
+}
 
 const LOOSE_SLIPPAGE_BPS = 1000; // 10%: allowed, whether or not it was used
 const HIGH_IMPACT_PCT = 3;
+const PLAUSIBLE_LIMIT_BPS = 5000; // above 50% we assume the router, not the user, set it
 
 function solUsdFrom(t: CgTrade): number | undefined {
   const a = t.attributes;
@@ -52,8 +82,10 @@ function solUsdFrom(t: CgTrade): number | undefined {
   return undefined;
 }
 
-export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd }: AutopsyInput): TradeAutopsy {
+export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }: AutopsyInput): TradeAutopsy {
   const a = trade.attributes;
+  const primary = !leg || leg.index === 0;
+  const outputMint = leg?.outputMint ?? a.to_token_address;
   const volumeUsd = Number(a.volume_in_usd);
   const sol = solUsdFrom(trade) ?? solUsd ?? 0;
 
@@ -68,28 +100,52 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd }: Auto
   const jupiter = tx ? findJupiterSwap(tx) : null;
   let executionShortfallUsd: number | null = null;
   let usedSlippageBps: number | null = null;
-  if (tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
+  if (primary && tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
     const signer = tx.transaction.message.accountKeys[0];
-    const received = ownerMintDelta(tx, signer, a.to_token_address);
+    const received = ownerMintDelta(tx, signer, outputMint);
     if (received > 0n) {
       const shortfallRaw = jupiter.quotedAmount - received;
       const frac = Number(shortfallRaw) / Number(jupiter.quotedAmount);
       usedSlippageBps = Math.max(0, Math.round(frac * 10_000));
-      executionShortfallUsd = frac * Number(a.to_token_amount) * Number(a.price_to_in_usd);
+      // Value the shortfall at this leg's USD size (all legs of a route carry ~the same value).
+      executionShortfallUsd = frac * volumeUsd;
     }
   }
 
-  const costs = tx ? txCosts(tx) : { networkFeeLamports: 0, tipLamports: 0, failed: false };
+  let limit: TradeAutopsy["limit"] = null;
+  if (jupiter) {
+    limit = { source: "jupiter", allowedBps: jupiter.slippageBps };
+  } else if (tx) {
+    const pump = findPumpSwap(tx);
+    if (pump) {
+      const buy = a.kind === "buy";
+      const base = buy ? a.to_token_address : a.from_token_address;
+      const quote = buy ? a.from_token_address : a.to_token_address;
+      const lim = limitPrice(tx, pump, base, quote);
+      const ref = reference?.price;
+      if (lim !== null && ref && ref > 0) {
+        const allowedBps = Math.round((buy ? lim / ref - 1 : 1 - lim / ref) * 10_000);
+        // Routers that call PumpSwap internally often pass a zero/near-zero limit and enforce
+        // slippage themselves. Those aren't the user's setting, so only plausible limits count.
+        if (allowedBps >= 0 && allowedBps < PLAUSIBLE_LIMIT_BPS) limit = { source: "pumpswap", allowedBps };
+      }
+      if (usedSlippageBps === null && marketCostPct !== null) usedSlippageBps = Math.max(0, Math.round(marketCostPct * 100));
+    }
+  }
+
+  const costs = tx && primary ? txCosts(tx) : { networkFeeLamports: 0, tipLamports: 0, failed: !!tx?.meta?.err };
   const sandwich = detectSandwich(trade, poolTrades, blockOrder);
 
   let cause: Cause = "CLEAN";
   if (costs.failed) cause = "FAILED";
   else if (sandwich?.confirmed) cause = "SANDWICHED";
   else if (marketCostPct !== null && marketCostPct >= HIGH_IMPACT_PCT) cause = "HIGH_IMPACT";
-  else if (jupiter && jupiter.slippageBps >= LOOSE_SLIPPAGE_BPS) cause = "LOOSE_SLIPPAGE";
+  else if (limit && limit.allowedBps >= LOOSE_SLIPPAGE_BPS) cause = "LOOSE_SLIPPAGE";
 
   return {
     tx: a.tx_hash,
+    legIndex: leg?.index ?? 0,
+    legCount: leg?.count ?? 1,
     slot: a.block_number,
     time: a.block_timestamp,
     pool: a.pool_address,
@@ -101,6 +157,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd }: Auto
     jupiter,
     executionShortfallUsd,
     usedSlippageBps,
+    limit,
     networkFeeUsd: (costs.networkFeeLamports / 1e9) * sol,
     tipUsd: (costs.tipLamports / 1e9) * sol,
     sandwich,
@@ -109,6 +166,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd }: Auto
 }
 
 export type WalletSummary = {
+  /** unique transactions (multi-hop legs counted once) */
   trades: number;
   volumeUsd: number;
   marketCostUsd: number;
@@ -119,7 +177,7 @@ export type WalletSummary = {
   sandwichedCount: number;
   causes: Record<Cause, number>;
   slippage: {
-    /** median slippage the user allowed across decoded Jupiter swaps */
+    /** median slippage the user allowed, across swaps where the limit is visible on-chain */
     typicalAllowedBps: number | null;
     /** 90th percentile of slippage actually used on clean fills */
     p90UsedBps: number | null;
@@ -140,23 +198,34 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const allowed: number[] = [];
   const usedClean: number[] = [];
 
+  // One entry per transaction: multi-hop legs share fees, volume and slippage settings.
+  const txVolume = new Map<string, number>();
+  const txCause = new Map<string, Cause>();
+  const rank: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
+
   for (const t of autopsies) {
-    causes[t.cause]++;
-    volumeUsd += t.volumeUsd;
+    // Each leg's worse-than-market fill is a real cost in its own pool, so legs add up.
     if (t.marketCostUsd !== null && t.marketCostUsd > 0) marketCostUsd += t.marketCostUsd;
     if (t.cause === "SANDWICHED") sandwichCostUsd += Math.max(0, t.executionShortfallUsd ?? t.marketCostUsd ?? 0);
-    feesUsd += t.networkFeeUsd;
+    feesUsd += t.networkFeeUsd; // zero on non-primary legs
     tipsUsd += t.tipUsd;
-    if (t.jupiter) allowed.push(t.jupiter.slippageBps);
-    if (t.usedSlippageBps !== null && t.cause !== "SANDWICHED" && t.cause !== "FAILED") usedClean.push(t.usedSlippageBps);
+    txVolume.set(t.tx, Math.max(txVolume.get(t.tx) ?? 0, t.volumeUsd));
+    const prev = txCause.get(t.tx);
+    if (!prev || rank.indexOf(t.cause) < rank.indexOf(prev)) txCause.set(t.tx, t.cause);
+    if (t.legIndex === 0) {
+      if (t.limit) allowed.push(t.limit.allowedBps);
+      if (t.usedSlippageBps !== null && t.cause !== "SANDWICHED" && t.cause !== "FAILED") usedClean.push(t.usedSlippageBps);
+    }
   }
+  for (const v of txVolume.values()) volumeUsd += v;
+  for (const c of txCause.values()) causes[c]++;
 
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
   const suggested = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
 
   return {
-    trades: autopsies.length,
+    trades: txVolume.size,
     volumeUsd,
     marketCostUsd,
     sandwichCostUsd,
@@ -164,7 +233,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     tipsUsd,
     // Sandwich cost is already inside market cost; don't count it twice.
     totalCostUsd: marketCostUsd + feesUsd + tipsUsd,
-    sandwichedCount: causes.SANDWICHED,
+    sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,
     slippage: { typicalAllowedBps: pct(allowed, 0.5), p90UsedBps: p90, suggestedBps: suggested },
   };

@@ -16,9 +16,9 @@ if (!wallet) throw new Error("usage: autopsy-wallet <wallet> [maxTrades]");
 
 const { trades, summary } = await analyzeWallet(wallet, { days: 7, maxTrades: max, onProgress: (m) => console.error(m) });
 console.table(trades.map((r) => ({
-  tx: r.tx.slice(0, 8), kind: r.kind, usd: r.volumeUsd.toFixed(2),
+  tx: r.tx.slice(0, 8) + (r.legCount > 1 ? ` ${r.legIndex + 1}/${r.legCount}` : ""), kind: r.kind, usd: r.volumeUsd.toFixed(2),
   vsMarketUsd: r.marketCostUsd?.toFixed(3), vsMarketPct: r.marketCostPct?.toFixed(2),
-  allowed: r.jupiter?.slippageBps, used: r.usedSlippageBps, feeUsd: r.networkFeeUsd.toFixed(4), tipUsd: r.tipUsd.toFixed(4),
+  allowed: r.limit ? `${r.limit.allowedBps} (${r.limit.source})` : "app-set", used: r.usedSlippageBps, feeUsd: r.networkFeeUsd.toFixed(4), tipUsd: r.tipUsd.toFixed(4),
   sandwich: r.sandwich ? (r.sandwich.confirmed ? "YES" : "maybe") : "", cause: r.cause,
 })));
 console.log(JSON.stringify(summary, null, 2));

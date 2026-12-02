@@ -144,3 +144,72 @@ describe("full autopsy on real swaps", () => {
     console.log(sum);
   });
 });
+
+import pumpFixture from "./fixtures/pumpswap-txs.json";
+import { findPumpSwap, limitPrice } from "@/lib/engine/pumpswap";
+
+describe("PumpSwap decoding (real transactions, one per instruction)", () => {
+  const fx = pumpFixture as unknown as Record<string, { trade: CgTrade; tx: RpcTransaction }>;
+  const sides = (t: CgTrade) => {
+    const a = t.attributes, buy = a.kind === "buy";
+    return { base: buy ? a.to_token_address : a.from_token_address, quote: buy ? a.from_token_address : a.to_token_address, buy };
+  };
+  // A market reference equal to the user's own fill: an earlier trade by someone else.
+  const refFor = (t: CgTrade): CgTrade => ({
+    ...t, id: "ref", attributes: { ...t.attributes, tx_hash: "REF", tx_from_address: "OTHER",
+      block_number: t.attributes.block_number - 1,
+      block_timestamp: new Date(Date.parse(t.attributes.block_timestamp) - 5000).toISOString() },
+  });
+
+  for (const name of ["buy", "buy_v2", "sell", "sell_v2", "buy_exact_quote_in", "buy_exact_quote_in_v2"]) {
+    it(`${name}: decodes, matches the trade side, and the fill respects the limit`, () => {
+      const { trade, tx } = fx[name];
+      const l = findPumpSwap(tx)!;
+      expect(l.instruction).toBe(name);
+      const { base, quote, buy } = sides(trade);
+      expect(l.kind === "sell").toBe(!buy);
+      const lim = limitPrice(tx, l, base, quote)!;
+      const actual = quotePerToken(trade);
+      if (buy) expect(actual).toBeLessThanOrEqual(lim * 1.000001);
+      else expect(actual).toBeGreaterThanOrEqual(lim * 0.999999);
+    });
+  }
+
+  it("uses a plausible pool limit as the user's slippage setting", () => {
+    const { trade, tx } = fx["buy"];
+    const r = autopsyTrade({ trade, poolTrades: [refFor(trade)], tx });
+    expect(r.limit?.source).toBe("pumpswap");
+    expect(r.limit!.allowedBps).toBeGreaterThanOrEqual(0);
+    expect(r.limit!.allowedBps).toBeLessThan(5000);
+  });
+
+  it("ignores near-zero limits passed by routers (not the user's setting)", () => {
+    const { trade, tx } = fx["buy_exact_quote_in_v2"]; // min_base_out ~0 in this real tx
+    const r = autopsyTrade({ trade, poolTrades: [refFor(trade)], tx });
+    expect(r.limit).toBeNull();
+  });
+});
+
+import { legsByTx } from "@/lib/engine/autopsy";
+
+describe("multi-hop swaps", () => {
+  const leg = (id: string, from: string, to: string, usd: number): CgTrade => ({
+    id, type: "trade",
+    attributes: { ...poolTrades[0].attributes, tx_hash: "TX1", from_token_address: from, to_token_address: to, volume_in_usd: String(usd) },
+  });
+  const legs = [leg("a", "MEME", "SOL", 100), leg("b", "SOL", "USDC", 99.5)];
+
+  it("finds the final output and numbers the legs", () => {
+    const m = legsByTx(legs);
+    expect(m.get("a")).toEqual({ index: 0, count: 2, outputMint: "USDC" });
+    expect(m.get("b")).toEqual({ index: 1, count: 2, outputMint: "USDC" });
+  });
+
+  it("counts a two-leg swap as one transaction with one volume", () => {
+    const m = legsByTx(legs);
+    const r = legs.map((t) => autopsyTrade({ trade: t, poolTrades: [], tx: null, leg: m.get(t.id) }));
+    const s = summarize(r);
+    expect(s.trades).toBe(1);
+    expect(s.volumeUsd).toBe(100);
+  });
+});
