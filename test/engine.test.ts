@@ -201,8 +201,10 @@ describe("multi-hop swaps", () => {
 
   it("finds the final output and numbers the legs", () => {
     const m = legsByTx(legs);
-    expect(m.get("a")).toEqual({ index: 0, count: 2, outputMint: "USDC" });
-    expect(m.get("b")).toEqual({ index: 1, count: 2, outputMint: "USDC" });
+    expect(m.get("a")).toMatchObject({ index: 0, count: 2, outputMint: "USDC" });
+    expect(m.get("b")).toMatchObject({ index: 1, count: 2, outputMint: "USDC" });
+    // the route's output amount comes from the final leg
+    expect(m.get("a")!.outputAmount).toBe(legs[1].attributes.to_token_amount);
   });
 
   it("counts a two-leg swap as one transaction with one volume", () => {
@@ -211,5 +213,34 @@ describe("multi-hop swaps", () => {
     const s = summarize(r);
     expect(s.trades).toBe(1);
     expect(s.volumeUsd).toBe(100);
+  });
+});
+
+import relayerFixture from "./fixtures/gasless-relayer-swap.json";
+
+describe("gasless swaps (real: a relayer paid the fee and signed first)", () => {
+  const { trade, tx } = relayerFixture as unknown as { trade: CgTrade; tx: RpcTransaction };
+
+  it("measures slippage on what the swap produced, even when the output is forwarded elsewhere", () => {
+    const r = autopsyTrade({ trade, poolTrades: [], tx });
+    expect(txCosts(tx).signer).not.toBe(trade.attributes.tx_from_address);
+    expect(r.usedSlippageBps).not.toBeNull();
+    expect(r.usedSlippageBps!).toBeLessThanOrEqual(r.jupiter!.slippageBps);
+  });
+
+  it("doesn't charge the trader for a fee someone else paid", () => {
+    const r = autopsyTrade({ trade, poolTrades: [], tx, solUsd: 100 });
+    expect(r.feePaidByTrader).toBe(false);
+    expect(r.networkFeeUsd).toBe(0);
+  });
+});
+
+import { toRaw } from "@/lib/engine/autopsy";
+describe("toRaw", () => {
+  it("converts decimal strings exactly", () => {
+    expect(toRaw("20.589453", 6)).toBe(20_589_453n);
+    expect(toRaw("0.283796391", 9)).toBe(283_796_391n);
+    expect(toRaw("12", 6)).toBe(12_000_000n);
+    expect(toRaw("1.1234567891", 6)).toBe(1_123_456n); // extra precision truncated
   });
 });

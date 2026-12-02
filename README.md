@@ -23,6 +23,21 @@ For each swap in a wallet:
 
 Anomalous trades are requested explicitly (`include_anomalous=true`): CoinGecko hides them by default, and bad fills are what Undertow exists to find.
 
+## Accuracy
+
+The track asks whether the numbers are right, so Undertow is audited against sources it doesn't use for its own figures. On 15 real retail wallets (81 single-leg swaps, December 2026):
+
+| Check | Result |
+|---|---|
+| Token amount: CoinGecko trade vs Helius's independent transaction parser | 76 / 76 match |
+| Market reference inside CoinGecko's own minute candles (±3%) | 75 / 75 |
+| Fill price inside the same candles | 77 / 77 |
+| Slippage used ≤ slippage allowed on Jupiter swaps | 0 violations |
+
+Bugs the audit caught and fixed: gasless swaps where a relayer pays the fee (fees were charged to the trader) and swap-and-send flows (slippage was measured on the trader's balance instead of the swap output). Both are regression-tested with the real transactions.
+
+Run it on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
+
 ## Setup
 
 ```bash

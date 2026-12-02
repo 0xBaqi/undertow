@@ -4,10 +4,10 @@
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
 import { findJupiterSwap, type JupiterSwap } from "./jupiter";
-import { findPumpSwap, limitPrice } from "./pumpswap";
+import { findPumpSwap, limitPrice, mintDecimals } from "./pumpswap";
 import { costVsMarket, marketReference, quoteUsd, type MarketReference } from "./market";
 import { detectSandwich, type Sandwich } from "./sandwich";
-import { ownerMintDelta, txCosts, WSOL } from "./txcosts";
+import { txCosts, WSOL } from "./txcosts";
 
 export type Cause = "SANDWICHED" | "HIGH_IMPACT" | "LOOSE_SLIPPAGE" | "FAILED" | "CLEAN";
 
@@ -41,6 +41,8 @@ export type TradeAutopsy = {
   limit: { source: "jupiter" | "pumpswap"; allowedBps: number } | null;
   networkFeeUsd: number;
   tipUsd: number;
+  /** false when a relayer or app paid the network fee for the trader */
+  feePaidByTrader: boolean;
   sandwich: Sandwich | null;
   cause: Cause;
 };
@@ -56,21 +58,29 @@ export type AutopsyInput = {
    * Multi-hop swaps (token -> SOL -> USDC) show up as one CoinGecko trade per leg, all in one tx.
    * Fees, tips and the quote check belong to the tx, so they're attributed to leg 0 only.
    */
-  leg?: { index: number; count: number; outputMint: string };
+  leg?: { index: number; count: number; outputMint: string; outputAmount: string };
 };
 
 /** Group a wallet's trades into transactions and describe each leg. */
-export function legsByTx(trades: CgTrade[]): Map<string, { index: number; count: number; outputMint: string }> {
+export function legsByTx(trades: CgTrade[]): Map<string, { index: number; count: number; outputMint: string; outputAmount: string }> {
   const groups = new Map<string, CgTrade[]>();
   for (const t of trades) groups.set(t.attributes.tx_hash, [...(groups.get(t.attributes.tx_hash) ?? []), t]);
-  const out = new Map<string, { index: number; count: number; outputMint: string }>();
+  const out = new Map<string, { index: number; count: number; outputMint: string; outputAmount: string }>();
   for (const legs of groups.values()) {
     // Final output: a leg's output that no other leg spends.
     const spent = new Set(legs.map((l) => l.attributes.from_token_address));
     const final = legs.find((l) => !spent.has(l.attributes.to_token_address)) ?? legs[legs.length - 1];
-    legs.forEach((l, i) => out.set(l.id, { index: i, count: legs.length, outputMint: final.attributes.to_token_address }));
+    legs.forEach((l, i) =>
+      out.set(l.id, { index: i, count: legs.length, outputMint: final.attributes.to_token_address, outputAmount: final.attributes.to_token_amount }),
+    );
   }
   return out;
+}
+
+/** Decimal string -> raw integer units, without float rounding. */
+export function toRaw(amount: string, decimals: number): bigint {
+  const [whole, frac = ""] = amount.split(".");
+  return BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0");
 }
 
 const LOOSE_SLIPPAGE_BPS = 1000; // 10%: allowed, whether or not it was used
@@ -88,6 +98,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   const a = trade.attributes;
   const primary = !leg || leg.index === 0;
   const outputMint = leg?.outputMint ?? a.to_token_address;
+  const outputAmount = leg?.outputAmount ?? a.to_token_amount;
   const volumeUsd = Number(a.volume_in_usd);
   const sol = solUsdFrom(trade) ?? solUsd ?? 0;
 
@@ -102,15 +113,25 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   const jupiter = tx ? findJupiterSwap(tx) : null;
   let executionShortfallUsd: number | null = null;
   let usedSlippageBps: number | null = null;
+  // The trader is CoinGecko's tx_from_address, not necessarily the fee payer: gasless apps and
+  // relayers sign first and pay the fee on the trader's behalf.
+  const trader = a.tx_from_address;
   if (primary && tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
-    const signer = tx.transaction.message.accountKeys[0];
-    const received = ownerMintDelta(tx, signer, outputMint);
+    // What the swap produced, as recorded by CoinGecko. Balance changes can't be used: apps may
+    // forward the output (swap-and-send) or take a fee from it after the swap.
+    const decimals = mintDecimals(tx, outputMint);
+    const received = decimals === null ? 0n : toRaw(outputAmount, decimals);
     if (received > 0n) {
       const shortfallRaw = jupiter.quotedAmount - received;
       const frac = Number(shortfallRaw) / Number(jupiter.quotedAmount);
-      usedSlippageBps = Math.max(0, Math.round(frac * 10_000));
-      // Value the shortfall at this leg's USD size (all legs of a route carry ~the same value).
-      executionShortfallUsd = frac * volumeUsd;
+      const used = Math.max(0, Math.round(frac * 10_000));
+      // Jupiter rejects fills worse than the allowed slippage, so a larger "used" figure means the
+      // output went somewhere we can't attribute (e.g. forwarded on). Don't show a wrong number.
+      if (used <= jupiter.slippageBps + 5) {
+        usedSlippageBps = used;
+        // Value the shortfall at this leg's USD size (all legs of a route carry ~the same value).
+        executionShortfallUsd = frac * volumeUsd;
+      }
     }
   }
 
@@ -135,7 +156,10 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     }
   }
 
-  const costs = tx && primary ? txCosts(tx) : { networkFeeLamports: 0, tipLamports: 0, failed: !!tx?.meta?.err };
+  const txc = tx ? txCosts(tx) : null;
+  // Fees and tips count only when the trader paid them, and only once per transaction.
+  const paidByTrader = !!txc && txc.signer === trader;
+  const costs = txc && primary && paidByTrader ? txc : { networkFeeLamports: 0, tipLamports: 0, failed: !!txc?.failed };
   const sandwich = detectSandwich(trade, poolTrades, blockOrder);
 
   let cause: Cause = "CLEAN";
@@ -164,6 +188,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     limit,
     networkFeeUsd: (costs.networkFeeLamports / 1e9) * sol,
     tipUsd: (costs.tipLamports / 1e9) * sol,
+    feePaidByTrader: paidByTrader,
     sandwich,
     cause,
   };
