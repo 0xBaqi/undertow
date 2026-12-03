@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, bpsToPct, describe, FLAG, flagCounts, pct, rowsByTx, usd, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, usd, type Row } from "@/lib/present";
 
 const EXAMPLE_WALLET = "FRx6NVCuciWmEjHA8veHMWP63uUR39mjDNyDxogtHcdk";
 
@@ -139,8 +139,9 @@ function Fix({ data }: { data: WalletAnalysis }) {
   );
 }
 
-function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] }) {
+function TradeRow({ row, tokens, risk }: { row: Row; tokens: WalletAnalysis["tokens"]; risk: WalletAnalysis["risk"] }) {
   const d = describe(row, tokens);
+  const warnings = risk?.[riskToken(row)]?.warnings ?? [];
   const flag = FLAG[row.cause];
   return (
     <li className="trade">
@@ -152,6 +153,11 @@ function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] 
           {row.hops > 1 ? `, ${row.hops} hops` : ""}
           <span className="inline-size">, {usd(row.volumeUsd)}, {ago(row.time)}</span>
         </small>
+        {warnings.length > 0 && (
+          <small className="risk-note">
+            {d.main}: {warnings.map((w) => RISK_TEXT[w].short.toLowerCase()).join(", ")}
+          </small>
+        )}
       </div>
       <div className="num size">
         {usd(row.volumeUsd)}
@@ -188,6 +194,56 @@ function TradeRow({ row, tokens }: { row: Row; tokens: WalletAnalysis["tokens"] 
         )}
       </div>
     </li>
+  );
+}
+
+function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
+  // Tokens in the order they appear in the swaps, riskiest first.
+  const seen = [...new Set(rows.map(riskToken))].filter((m) => data.risk?.[m]);
+  if (!seen.length) return null;
+  const list = seen.map((m) => data.risk[m]).sort((a, b) => b.warnings.length - a.warnings.length);
+  const flagged = list.filter((r) => r.warnings.length).length;
+  const sym = (m: string) => data.tokens[m]?.symbol ?? `${m.slice(0, 4)}…`;
+  const auth = (a: keyof typeof AUTHORITY_TEXT) => <span className={a === "active" ? "bad" : a === "revoked" ? "ok" : ""}>{AUTHORITY_TEXT[a]}</span>;
+  return (
+    <section className="risks" aria-labelledby="risk-h">
+      <h2 id="risk-h">
+        {flagged ? `${flagged} of ${list.length} tokens you traded carry a risk flag` : `No risk flags on the ${list.length === 1 ? "token" : `${list.length} tokens`} you traded`}
+      </h2>
+      <p className="note">From CoinGecko&apos;s token data. Holder share counts pools and exchanges too, so it&apos;s context, not a warning.</p>
+      <div className="risk-table" role="table" aria-label="Token risk">
+        <div role="row" className="head">
+          <span role="columnheader">Token</span>
+          <span role="columnheader">Mint authority</span>
+          <span role="columnheader">Freeze authority</span>
+          <span role="columnheader">Honeypot</span>
+          <span role="columnheader">Top 10 hold</span>
+          <span role="columnheader">Trust score</span>
+        </div>
+        {list.map((r) => (
+          <div role="row" key={r.mint}>
+            <span role="cell" className="tok">
+              <Pennant color={r.warnings.length ? "var(--flag-red)" : "var(--flag-green)"} />
+              <a href={`https://www.geckoterminal.com/solana/tokens/${r.mint}`} target="_blank" rel="noreferrer">{sym(r.mint)}</a>
+            </span>
+            <span role="cell" data-label="Mint authority">{auth(r.mintAuthority)}</span>
+            <span role="cell" data-label="Freeze authority">{auth(r.freezeAuthority)}</span>
+            <span role="cell" data-label="Honeypot">
+              {r.honeypot === true ? <span className="bad">Flagged</span> : r.honeypot === false ? <span className="ok">No</span> : "Unknown"}
+            </span>
+            <span role="cell" data-label="Top 10 hold">{r.top10Pct === null ? "–" : `${r.top10Pct.toFixed(0)}%`}</span>
+            <span role="cell" data-label="Trust score">{r.gtScore === null ? "–" : `${Math.round(r.gtScore)}/100`}</span>
+          </div>
+        ))}
+      </div>
+      {list.some((r) => r.warnings.length) && (
+        <ul className="risk-why">
+          {(["HONEYPOT", "MINT_AUTHORITY", "FREEZE_AUTHORITY"] as const)
+            .filter((w) => list.some((r) => r.warnings.includes(w)))
+            .map((w) => <li key={w}><b>{RISK_TEXT[w].short}.</b> {RISK_TEXT[w].long}</li>)}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -235,8 +291,10 @@ function ReportView({ data }: { data: Report }) {
       </div>
 
       <ul className="trades">
-        {rows.map((r) => <TradeRow key={r.tx} row={r} tokens={data.tokens} />)}
+        {rows.map((r) => <TradeRow key={r.tx} row={r} tokens={data.tokens} risk={data.risk} />)}
       </ul>
+
+      <TokenRisks data={data} rows={rows} />
 
       <div className="share">
         <button
@@ -375,6 +433,27 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
             <p>
               A swap is marked sandwiched only when the same wallet traded right before and right after it in the block, in matching size. Busy bots
               nearby don&apos;t count.
+            </p>
+          </div>
+          <div>
+            <h3>Token risk</h3>
+            <p>
+              For each token you traded, CoinGecko&apos;s token data shows whether someone can still mint more or freeze holders&apos; tokens, and whether
+              it&apos;s flagged as a honeypot.
+            </p>
+          </div>
+          <div>
+            <h3>What it can&apos;t see</h3>
+            <p>
+              Sandwiches spread across several blocks aren&apos;t detected. In very fast memecoins the market price can be up to 2 minutes old. Apps that keep
+              your slippage setting off-chain can&apos;t be read.
+            </p>
+          </div>
+          <div>
+            <h3>Checked against other sources</h3>
+            <p>
+              On 81 swaps from 15 real wallets, amounts matched Helius&apos;s parser 76 of 76 times, and prices fell inside CoinGecko&apos;s minute candles every
+              time.
             </p>
           </div>
         </section>

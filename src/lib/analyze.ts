@@ -1,10 +1,12 @@
 // Orchestrates a wallet analysis: CoinGecko trades -> per-trade pool context, tx, block order -> autopsy.
 // Server-only (uses the CoinGecko key).
 
-import { poolTradesInRange, tokensMulti, walletTrades, type CgTrade, type TokenMeta } from "./sources/coingecko";
+import { poolTradesInRange, tokenInfo, tokensMulti, walletTrades, type CgTrade, type TokenMeta } from "./sources/coingecko";
 import { getBlockSignatures, getTransaction } from "./sources/solana";
 import { autopsyTrade, legsByTx, summarize, type TradeAutopsy, type WalletSummary } from "./engine/autopsy";
 import { WSOL } from "./engine/txcosts";
+import { tokenRisk, type TokenRisk } from "./engine/risk";
+import { QUOTE_LIKE } from "./present";
 
 export type WalletAnalysis = {
   wallet: string;
@@ -15,6 +17,8 @@ export type WalletAnalysis = {
   trades: TradeAutopsy[];
   summary: WalletSummary;
   tokens: Record<string, TokenMeta>;
+  /** CoinGecko token info for every non-quote token traded; missing when the lookup failed */
+  risk: Record<string, TokenRisk>;
 };
 
 export async function analyzeWallet(
@@ -70,9 +74,16 @@ export async function analyzeWallet(
   await Promise.all(Array.from({ length: Math.min(concurrency, trades.length) }, worker));
 
   const mints = [...new Set(trades.flatMap((t) => [t.attributes.from_token_address, t.attributes.to_token_address]))];
-  const tokens = await tokensMulti(mints).catch(() => ({}));
+  // Token risk for everything traded except SOL and stablecoins (USDC keeps a freeze authority by design).
+  const riskMints = mints.filter((m) => !QUOTE_LIKE.has(m)).slice(0, 20);
+  const [tokens, riskList] = await Promise.all([
+    tokensMulti(mints).catch(() => ({})),
+    Promise.all(riskMints.map((m) => tokenInfo(m).then(tokenRisk).catch(() => null))),
+  ]);
+  const risk: Record<string, TokenRisk> = {};
+  for (const r of riskList) if (r) risk[r.mint] = r;
   return {
     wallet, from: from.toISOString(), to: to.toISOString(), totalTradesInWindow: mine.length,
-    trades: results, summary: summarize(results), tokens,
+    trades: results, summary: summarize(results), tokens, risk,
   };
 }

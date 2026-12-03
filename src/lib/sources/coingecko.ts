@@ -92,7 +92,8 @@ export type CgTokenInfo = {
       gt_score?: number | null;
       mint_authority?: string | null;
       freeze_authority?: string | null;
-      is_honeypot?: boolean | "unknown";
+      // Docs: boolean or "unknown".
+      is_honeypot?: boolean | string;
       holders?: { count?: number; distribution_percentage?: Record<string, string> } | null;
     };
   };

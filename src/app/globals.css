@@ -336,3 +336,34 @@ a { color: inherit; }
 
 .colophon { margin-top: 4rem; color: var(--silt); font-size: 0.875rem; }
 .colophon a { color: var(--kelp); }
+
+/* Token risk */
+.trade .risk-note { display: block; color: var(--flag-red); font-size: 0.8125rem; }
+.risks { max-width: 58rem; margin-top: 3.5rem; }
+.risks h2 { margin: 0 0 0.35rem; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
+.risks .note { margin: 0 0 1rem; color: var(--silt); font-size: 0.875rem; }
+.risk-table { border-top: 1px solid var(--rule); font-size: 0.9375rem; }
+.risk-table [role="row"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 6rem 6rem;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--kelp);
+}
+.risk-table .head { color: var(--silt); font-size: 0.8125rem; }
+.risk-table .tok { display: inline-flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.risk-table .tok a { color: var(--foam); font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; }
+.risk-table .tok a:hover { text-decoration: underline; }
+.risk-table .bad { color: var(--flag-red); font-weight: 600; }
+.risk-table .ok { color: var(--flag-green); }
+.risk-why { margin: 1rem 0 0; padding: 0; list-style: none; color: var(--kelp); font-size: 0.9375rem; }
+.risk-why li { margin: 0.3rem 0; }
+.risk-why b { color: var(--foam); font-weight: 600; }
+@media (max-width: 700px) {
+  .risk-table .head { display: none; }
+  .risk-table [role="row"] { grid-template-columns: 1fr 1fr; row-gap: 0.3rem; }
+  .risk-table .tok { grid-column: 1 / -1; }
+  .risk-table [data-label]::before { content: attr(data-label) " "; color: var(--silt); font-size: 0.8125rem; display: block; }
+}

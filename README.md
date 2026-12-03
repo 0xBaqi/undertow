@@ -21,6 +21,8 @@ For each swap in a wallet:
 | Network fee, Jito tips, rent | Solana RPC transaction metadata |
 | Token risk (mint/freeze authority, honeypot, trust score) | CoinGecko — Token Info |
 
+Every report has its own link (`/r/<wallet>`). When you share it, the preview card on X shows that wallet's own number. The numbers in the link are signed on the server, so the card draws them without re-running the analysis, and nobody can edit them or move them to another wallet.
+
 Anomalous trades are requested explicitly (`include_anomalous=true`): CoinGecko hides them by default, and bad fills are what Undertow exists to find.
 
 ## Accuracy
@@ -37,6 +39,13 @@ The track asks whether the numbers are right, so Undertow is audited against sou
 Bugs the audit caught and fixed: gasless swaps where a relayer pays the fee (fees were charged to the trader) and swap-and-send flows (slippage was measured on the trader's balance instead of the swap output). Both are regression-tested with the real transactions.
 
 Run it on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
+
+## Known limits
+
+- Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
+- In very fast-moving memecoins the market reference can be up to 2 minutes old.
+- About 18% of swaps go through Jupiter, where the slippage limit is readable; apps that keep the setting off-chain show "limit set in app".
+- Token risk shows CoinGecko's data as reported. Holder concentration counts pools and exchanges as holders, so it's shown as context, not as a warning.
 
 ## Setup
 

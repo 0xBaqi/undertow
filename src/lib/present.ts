@@ -2,6 +2,7 @@
 
 import type { WalletAnalysis } from "./analyze";
 import type { Cause, TradeAutopsy } from "./engine/autopsy";
+import type { Authority, RiskWarning } from "./engine/risk";
 
 export const QUOTE_LIKE = new Set([
   "So11111111111111111111111111111111111111112", // SOL
@@ -109,3 +110,14 @@ export function describe(row: Row, tokens: WalletAnalysis["tokens"]) {
   }
   return { verb: "Bought", main: sym(row.outputMint), rest: `with ${sym(row.inputMint)}` };
 }
+
+export const RISK_TEXT: Record<RiskWarning, { short: string; long: string }> = {
+  HONEYPOT: { short: "Flagged as a honeypot", long: "CoinGecko flags it as a honeypot: selling may be blocked." },
+  MINT_AUTHORITY: { short: "More can be minted", long: "Someone still holds the mint authority and can create more supply." },
+  FREEZE_AUTHORITY: { short: "Can be frozen", long: "Someone still holds the freeze authority and can freeze holders' tokens." },
+};
+
+/** The token in a swap that carries the risk: what was bought, or what was sold for SOL/stablecoins. */
+export const riskToken = (row: Row) => (QUOTE_LIKE.has(row.outputMint) ? row.inputMint : row.outputMint);
+
+export const AUTHORITY_TEXT: Record<Authority, string> = { revoked: "Revoked", active: "Active", unknown: "Not reported" };
