@@ -198,7 +198,12 @@ export type WalletSummary = {
   /** unique transactions (multi-hop legs counted once) */
   trades: number;
   volumeUsd: number;
+  /** net of worse and better fills: the market reference is noisy both ways, so both count */
   marketCostUsd: number;
+  /** sum of fills worse than the market (>= 0) */
+  worseFillsUsd: number;
+  /** sum of fills better than the market (<= 0) */
+  betterFillsUsd: number;
   sandwichCostUsd: number;
   feesUsd: number;
   tipsUsd: number;
@@ -223,7 +228,7 @@ const pct = (xs: number[], p: number) => {
 
 export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const causes: Record<Cause, number> = { SANDWICHED: 0, HIGH_IMPACT: 0, LOOSE_SLIPPAGE: 0, FAILED: 0, CLEAN: 0 };
-  let volumeUsd = 0, marketCostUsd = 0, sandwichCostUsd = 0, feesUsd = 0, tipsUsd = 0;
+  let volumeUsd = 0, worseFillsUsd = 0, betterFillsUsd = 0, sandwichCostUsd = 0, feesUsd = 0, tipsUsd = 0;
   const allowed: number[] = [];
   const usedClean: number[] = [];
 
@@ -237,9 +242,12 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
       // For a sandwiched swap the pre-trade market comparison is unreliable (the price is being
       // moved on purpose), so its cost is the estimated share of what the attacker took instead.
       sandwichCostUsd += Math.max(0, t.sandwich.estimatedLossUsd);
-    } else if (t.marketCostUsd !== null && t.marketCostUsd > 0) {
-      // Each leg's worse-than-market fill is a real cost in its own pool, so legs add up.
-      marketCostUsd += t.marketCostUsd;
+    } else if (t.marketCostUsd !== null) {
+      // Each leg is compared with its own pool, so legs add up. Better fills count too: the
+      // reference is a median of nearby trades, so it misses in both directions. Summing only the
+      // misses that look like costs would push every total up.
+      if (t.marketCostUsd > 0) worseFillsUsd += t.marketCostUsd;
+      else betterFillsUsd += t.marketCostUsd;
     }
     feesUsd += t.networkFeeUsd; // zero on non-primary legs
     tipsUsd += t.tipUsd;
@@ -254,6 +262,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   for (const v of txVolume.values()) volumeUsd += v;
   for (const c of txCause.values()) causes[c]++;
 
+  const marketCostUsd = worseFillsUsd + betterFillsUsd;
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
   const suggested = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
@@ -262,10 +271,13 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     trades: txVolume.size,
     volumeUsd,
     marketCostUsd,
+    worseFillsUsd,
+    betterFillsUsd,
     sandwichCostUsd,
     feesUsd,
     tipsUsd,
     // Sandwiched swaps contribute their sandwich loss instead of a market cost, so nothing is counted twice.
+    // Can be negative: a wallet whose fills beat the market by more than it paid in fees.
     totalCostUsd: marketCostUsd + sandwichCostUsd + feesUsd + tipsUsd,
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,

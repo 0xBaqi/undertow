@@ -368,3 +368,5 @@ a { color: inherit; }
   .risk-table .tok { grid-column: 1 / -1; }
   .risk-table [data-label]::before { content: attr(data-label) " "; color: var(--silt); font-size: 0.8125rem; display: block; }
 }
+.sounding .offset dd { color: var(--flag-green); }
+.sounding .offset .swatch { background: transparent; border: 1.5px solid var(--flag-green); box-sizing: border-box; }

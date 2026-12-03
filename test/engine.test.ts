@@ -295,3 +295,25 @@ describe("sandwich loss in the totals (real BAG slot)", () => {
     expect(one.marketCostUsd).toBe(0);
   });
 });
+
+describe("market cost in the totals", () => {
+  const leg = (tx: string, marketCostUsd: number | null, fee = 0.001) =>
+    ({
+      tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: 10,
+      marketCostUsd, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: null,
+      limit: null, networkFeeUsd: fee, tipUsd: 0, feePaidByTrader: true, sandwich: null, cause: "CLEAN",
+    }) as Parameters<typeof summarize>[0][number];
+
+  it("nets better fills against worse ones instead of dropping them", () => {
+    const s = summarize([leg("t1", 1.82), leg("t2", -0.26), leg("t3", -0.08), leg("t4", null)]);
+    expect(s.worseFillsUsd).toBeCloseTo(1.82, 9);
+    expect(s.betterFillsUsd).toBeCloseTo(-0.34, 9);
+    expect(s.marketCostUsd).toBeCloseTo(1.48, 9);
+    expect(s.totalCostUsd).toBeCloseTo(1.48 + 0.004, 9);
+  });
+
+  it("can come out negative when fills beat the market by more than the fees", () => {
+    const s = summarize([leg("t1", -0.5), leg("t2", 0.1)]);
+    expect(s.totalCostUsd).toBeCloseTo(-0.4 + 0.002, 9);
+  });
+});

@@ -61,14 +61,17 @@ function Sounding({ data }: { data: WalletAnalysis }) {
   const vol = s.volumeUsd || 1;
   const parts = [
     ...(s.sandwichCostUsd > 0 ? [{ label: "Sandwich attacks (est.)", usd: s.sandwichCostUsd, color: "var(--flag-red)" }] : []),
-    { label: "Worse-than-market fills", usd: s.marketCostUsd, color: "var(--foam)" },
+    // Older cached reports have only the net figure.
+    { label: "Worse-than-market fills", usd: s.worseFillsUsd ?? s.marketCostUsd, color: "var(--foam)" },
     { label: "Network fees", usd: s.feesUsd, color: "var(--kelp)" },
     { label: "Priority tips", usd: s.tipsUsd, color: "var(--silt)" },
   ];
+  const better = s.betterFillsUsd ?? 0;
   const totalPct = (s.totalCostUsd / vol) * 100;
-  // Fit the scale to the reading so the sounding fills most of the depth.
+  // The shaft stacks what was paid; fit the scale to that so it fills most of the depth.
+  const paidPct = (parts.reduce((a, p) => a + Math.max(0, p.usd), 0) / vol) * 100;
   const steps = [0.5, 1, 1.5, 2, 3, 5, 10, 20, 50];
-  const maxPct = steps.find((x) => x >= totalPct * 1.15) ?? Math.ceil(totalPct);
+  const maxPct = steps.find((x) => x >= paidPct * 1.15) ?? Math.ceil(paidPct);
   const step = maxPct <= 1 ? 0.25 : maxPct <= 2 ? 0.5 : maxPct <= 5 ? 1 : maxPct / 5;
   const ticks = Array.from({ length: Math.round(maxPct / step) }, (_, i) => Number(((i + 1) * step).toFixed(2)));
   return (
@@ -94,9 +97,16 @@ function Sounding({ data }: { data: WalletAnalysis }) {
             <dd>{usd(p.usd)}</dd>
           </div>
         ))}
+        {better < 0 && (
+          <div className="offset">
+            <span className="swatch" />
+            <dt>Better-than-market fills</dt>
+            <dd>{usd(better, { sign: true })}</dd>
+          </div>
+        )}
         <div className="total">
           <span />
-          <dt>Total, {pct(totalPct)} of volume</dt>
+          <dt>{s.totalCostUsd >= 0 ? "Net cost" : "Net saving"}, {pct(totalPct)} of volume</dt>
           <dd>{usd(s.totalCostUsd)}</dd>
         </div>
       </dl>
@@ -259,7 +269,11 @@ function ReportView({ data }: { data: Report }) {
   // Links carry the signed snapshot so X shows this wallet's own number on the card.
   const sharePath = `/r/${data.wallet}${data.share ? `?s=${encodeURIComponent(data.share)}` : ""}`;
   const shareUrl = typeof window === "undefined" ? sharePath : new URL(sharePath, window.location.origin).toString();
-  const post = `This wallet's last ${s.trades === 1 ? "Solana swap" : `${s.trades} Solana swaps`} cost ${usd(s.totalCostUsd)} more than the market. What did yours cost?`;
+  const swaps = s.trades === 1 ? "Solana swap" : `${s.trades} Solana swaps`;
+  const post =
+    s.totalCostUsd >= 0
+      ? `This wallet's last ${swaps} cost ${usd(s.totalCostUsd)} more than the market. What did yours cost?`
+      : `This wallet's last ${swaps} came in ${usd(s.totalCostUsd)} better than the market. What did yours cost?`;
 
   if (rows.length === 0) {
     return (
@@ -272,11 +286,11 @@ function ReportView({ data }: { data: Report }) {
   return (
     <article aria-live="polite">
       <div className="verdict">
-        <p className="lead">Your last {s.trades === 1 ? "swap" : `${s.trades} swaps`} cost you</p>
+        <p className="lead">Your last {s.trades === 1 ? "swap" : `${s.trades} swaps`} {s.totalCostUsd >= 0 ? "cost you" : "came in"}</p>
         <p className="amount">{usd(s.totalCostUsd)}</p>
-        <p className="lead">more than the market.</p>
+        <p className="lead">{s.totalCostUsd >= 0 ? "more than the market." : "better than the market, after fees."}</p>
         <p className="context">
-          That&apos;s <b>{pct(costPct)}</b> on top of <b>{usd(s.volumeUsd)}</b> in swaps
+          That&apos;s <b>{pct(costPct)}</b> {s.totalCostUsd >= 0 ? "on top of" : "under"} <b>{usd(s.volumeUsd)}</b> in swaps
           {data.totalTradesInWindow > s.trades ? `, the latest ${s.trades} from the last 7 days` : " in the last 7 days"}. Each swap is compared with what
           the same pool was trading at just before you, using CoinGecko trade data.
         </p>

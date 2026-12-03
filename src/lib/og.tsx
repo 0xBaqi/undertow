@@ -100,7 +100,9 @@ const day = (unix: number) =>
 /** The headline sentence, shared by the card, the page title and the X post. */
 export function headline(s: Snapshot) {
   const swaps = s.trades === 1 ? "swap" : `${s.trades} swaps`;
-  return { lead: `${shortWallet(s.wallet)}'s last ${swaps} cost`, amount: usd(s.totalCostUsd), tail: "more than the market." };
+  return s.totalCostUsd >= 0
+    ? { lead: `${shortWallet(s.wallet)}'s last ${swaps} cost`, amount: usd(s.totalCostUsd), tail: "more than the market." }
+    : { lead: `${shortWallet(s.wallet)}'s last ${swaps} came in`, amount: usd(s.totalCostUsd), tail: "better than the market." };
 }
 
 export function walletCard(s: Snapshot, headers?: Record<string, string>) {
@@ -126,7 +128,7 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
         <div style={{ display: "flex", flexDirection: "column", marginTop: 34 }}>
           <div style={{ fontSize: 36, color: C.kelp }}>{h.lead}</div>
           <div style={{ display: "flex", alignItems: "baseline", gap: 26 }}>
-            <div style={{ fontSize: 132, fontWeight: 600, letterSpacing: -5, lineHeight: 1.04, color: s.sandwiched ? C.red : C.foam }}>{h.amount}</div>
+            <div style={{ fontSize: 132, fontWeight: 600, letterSpacing: -5, lineHeight: 1.04, color: s.sandwiched ? C.red : s.totalCostUsd < 0 ? C.green : C.foam }}>{h.amount}</div>
             <div style={{ fontSize: 36, color: C.kelp }}>{h.tail}</div>
           </div>
         </div>
@@ -135,7 +137,7 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", flexGrow: 1, gap: 30, padding: "0 80px 14px", fontSize: 28, color: C.kelp }}>
           <div style={{ display: "flex", gap: 10 }}>
             <span style={{ color: C.foam, fontWeight: 600 }}>{pct(costPct)}</span>
-            <span>on top of {usd(s.volumeUsd)} in swaps</span>
+            <span>{s.totalCostUsd >= 0 ? "on top of" : "under"} {usd(s.volumeUsd)} in swaps</span>
             {note ? <span style={{ color: C.foam, marginLeft: 4 }}>· {note}</span> : null}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 36 }}>
