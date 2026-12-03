@@ -43,7 +43,9 @@ Run it on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
 ## Known limits
 
 - Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
-- In very fast-moving memecoins the market reference can be up to 2 minutes old.
+- A swap is priced against the market only when its reference is trustworthy: at least 3 earlier trades, the oldest within 60 s, and within 6% of each other. Otherwise it shows why and counts only its fees. The rule looks at the reference, never the result, so it can't push totals either way. In fast memecoins this leaves a good share of swaps unpriced, and the page says how many.
+- Better-than-market fills are netted against worse ones. The reference is a median of nearby trades and misses in both directions; counting only the misses that look like costs would inflate every total.
+- Trades earlier in the same slot aren't in the reference, so a big trade just ahead of you in the same block can make a fill look better or worse than it was.
 - About 18% of swaps go through Jupiter, where the slippage limit is readable; apps that keep the setting off-chain show "limit set in app".
 - Token risk shows CoinGecko's data as reported. Holder concentration counts pools and exchanges as holders, so it's shown as context, not as a warning.
 

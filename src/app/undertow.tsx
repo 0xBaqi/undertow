@@ -465,8 +465,8 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
           <div>
             <h3>What it can&apos;t see</h3>
             <p>
-              Sandwiches spread across several blocks aren&apos;t detected. In very fast memecoins the market price can be up to 2 minutes old. Apps that keep
-              your slippage setting off-chain can&apos;t be read.
+              Sandwiches spread across several blocks aren&apos;t detected. When the price was moving too fast to say what the market was, a swap is left
+              out of the total instead of guessed. Apps that keep your slippage setting off-chain can&apos;t be read.
             </p>
           </div>
           <div>
