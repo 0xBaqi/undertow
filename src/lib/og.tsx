@@ -111,7 +111,7 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
     s.sandwiched > 0
       ? `${s.sandwiched} sandwiched, ${usd(s.sandwichCostUsd)} taken by bots (est.)`
       : s.typicalAllowedBps !== null && s.suggestedBps !== null && s.p90UsedBps !== null && s.typicalAllowedBps > s.suggestedBps * 1.5
-        ? `allows ${bpsToPct(s.typicalAllowedBps)} slippage, fills needed ${bpsToPct(s.p90UsedBps)}`
+        ? `allows ${bpsToPct(s.typicalAllowedBps)} slippage, ${s.p90UsedBps === 0 ? "fills used none of it" : `fills needed ${bpsToPct(s.p90UsedBps)}`}`
         : null;
   const flag = (color: string, n: number, label: string) => (
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>

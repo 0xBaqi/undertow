@@ -111,7 +111,8 @@ function Fix({ data }: { data: WalletAnalysis }) {
       <section className="fix" aria-labelledby="fix-h">
         <h2 id="fix-h">Set your slippage to {bpsToPct(suggest)}</h2>
         <p>
-          You usually allow <b>{bpsToPct(allowed)}</b>. Your fills never needed more than <b>{bpsToPct(used)}</b>.
+          You usually allow <b>{bpsToPct(allowed)}</b>.{" "}
+          {used === 0 ? <>Your fills came in at or better than the quote, so none of it was used.</> : <>Your fills never needed more than <b>{bpsToPct(used)}</b>.</>}
         </p>
         <p>
           A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
@@ -124,7 +125,7 @@ function Fix({ data }: { data: WalletAnalysis }) {
       <section className="fix calm" aria-labelledby="fix-h">
         <h2 id="fix-h">Your slippage setting looks right</h2>
         <p>
-          You usually allow <b>{bpsToPct(allowed)}</b>{used !== null ? <>, and your fills needed up to <b>{bpsToPct(used)}</b></> : null}. Keep it there.
+          You usually allow <b>{bpsToPct(allowed)}</b>{used === null ? null : used === 0 ? <>, and your fills didn&apos;t need any of it</> : <>, and your fills needed up to <b>{bpsToPct(used)}</b></>}. Keep it there.
         </p>
       </section>
     );
@@ -203,6 +204,8 @@ function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
   if (!seen.length) return null;
   const list = seen.map((m) => data.risk[m]).sort((a, b) => b.warnings.length - a.warnings.length);
   const flagged = list.filter((r) => r.warnings.length).length;
+  // CoinGecko reports "unknown" for most Solana tokens; a column of "Unknown" says nothing.
+  const showHoneypot = list.some((r) => r.honeypot !== "unknown");
   const sym = (m: string) => data.tokens[m]?.symbol ?? `${m.slice(0, 4)}…`;
   const auth = (a: keyof typeof AUTHORITY_TEXT) => <span className={a === "active" ? "bad" : a === "revoked" ? "ok" : ""}>{AUTHORITY_TEXT[a]}</span>;
   return (
@@ -211,12 +214,12 @@ function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
         {flagged ? `${flagged} of ${list.length} tokens you traded carry a risk flag` : `No risk flags on the ${list.length === 1 ? "token" : `${list.length} tokens`} you traded`}
       </h2>
       <p className="note">From CoinGecko&apos;s token data. Holder share counts pools and exchanges too, so it&apos;s context, not a warning.</p>
-      <div className="risk-table" role="table" aria-label="Token risk">
+      <div className={`risk-table${showHoneypot ? " with-honeypot" : ""}`} role="table" aria-label="Token risk">
         <div role="row" className="head">
           <span role="columnheader">Token</span>
           <span role="columnheader">Mint authority</span>
           <span role="columnheader">Freeze authority</span>
-          <span role="columnheader">Honeypot</span>
+          {showHoneypot && <span role="columnheader">Honeypot</span>}
           <span role="columnheader">Top 10 hold</span>
           <span role="columnheader">Trust score</span>
         </div>
@@ -228,9 +231,9 @@ function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
             </span>
             <span role="cell" data-label="Mint authority">{auth(r.mintAuthority)}</span>
             <span role="cell" data-label="Freeze authority">{auth(r.freezeAuthority)}</span>
-            <span role="cell" data-label="Honeypot">
+            {showHoneypot && <span role="cell" data-label="Honeypot">
               {r.honeypot === true ? <span className="bad">Flagged</span> : r.honeypot === false ? <span className="ok">No</span> : "Unknown"}
-            </span>
+            </span>}
             <span role="cell" data-label="Top 10 hold">{r.top10Pct === null ? "–" : `${r.top10Pct.toFixed(0)}%`}</span>
             <span role="cell" data-label="Trust score">{r.gtScore === null ? "–" : `${Math.round(r.gtScore)}/100`}</span>
           </div>
