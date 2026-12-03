@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { analyzeWallet, type WalletAnalysis } from "@/lib/analyze";
+import { encodeSnapshot, snapshotOf } from "@/lib/share";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 // Cost protection: cache results and rate-limit per IP (in-memory; per server instance).
 const CACHE_MS = 10 * 60_000;
-const cache = new Map<string, { at: number; data: WalletAnalysis }>();
+const cache = new Map<string, { at: number; data: WalletAnalysis & { share: string | null } }>();
 const hits = new Map<string, number[]>();
 const LIMIT = 10; // analyses per IP per 10 minutes
 
@@ -33,7 +34,9 @@ export async function GET(req: NextRequest) {
   hits.set(ip, [...recent, now]);
 
   try {
-    const data = await analyzeWallet(wallet, { days: 7, maxTrades: 20 });
+    const analysis = await analyzeWallet(wallet, { days: 7, maxTrades: 20 });
+    // Signed summary for the share link's card (see lib/share.ts).
+    const data = { ...analysis, share: encodeSnapshot(snapshotOf(analysis)) };
     cache.set(wallet, { at: Date.now(), data });
     return json(data);
   } catch (e) {
