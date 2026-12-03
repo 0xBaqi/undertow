@@ -163,11 +163,13 @@ describe("PumpSwap decoding (real transactions, one per instruction)", () => {
     return { base: buy ? a.to_token_address : a.from_token_address, quote: buy ? a.from_token_address : a.to_token_address, buy };
   };
   // A market reference equal to the user's own fill: an earlier trade by someone else.
-  const refFor = (t: CgTrade): CgTrade => ({
-    ...t, id: "ref", attributes: { ...t.attributes, tx_hash: "REF", tx_from_address: "OTHER",
-      block_number: t.attributes.block_number - 1,
-      block_timestamp: new Date(Date.parse(t.attributes.block_timestamp) - 5000).toISOString() },
-  });
+  // Three earlier trades at the swap's own price: a reference good enough to price against.
+  const refs = (t: CgTrade): CgTrade[] =>
+    [1, 2, 3].map((i) => ({
+      ...t, id: `ref${i}`, attributes: { ...t.attributes, tx_hash: `REF${i}`, tx_from_address: "OTHER",
+        block_number: t.attributes.block_number - i,
+        block_timestamp: new Date(Date.parse(t.attributes.block_timestamp) - 5000 * i).toISOString() },
+    }));
 
   for (const name of ["buy", "buy_v2", "sell", "sell_v2", "buy_exact_quote_in", "buy_exact_quote_in_v2"]) {
     it(`${name}: decodes, matches the trade side, and the fill respects the limit`, () => {
@@ -185,7 +187,7 @@ describe("PumpSwap decoding (real transactions, one per instruction)", () => {
 
   it("uses a plausible pool limit as the user's slippage setting", () => {
     const { trade, tx } = fx["buy"];
-    const r = autopsyTrade({ trade, poolTrades: [refFor(trade)], tx });
+    const r = autopsyTrade({ trade, poolTrades: refs(trade), tx });
     expect(r.limit?.source).toBe("pumpswap");
     expect(r.limit!.allowedBps).toBeGreaterThanOrEqual(0);
     expect(r.limit!.allowedBps).toBeLessThan(5000);
@@ -193,7 +195,7 @@ describe("PumpSwap decoding (real transactions, one per instruction)", () => {
 
   it("ignores near-zero limits passed by routers (not the user's setting)", () => {
     const { trade, tx } = fx["buy_exact_quote_in_v2"]; // min_base_out ~0 in this real tx
-    const r = autopsyTrade({ trade, poolTrades: [refFor(trade)], tx });
+    const r = autopsyTrade({ trade, poolTrades: refs(trade), tx });
     expect(r.limit).toBeNull();
   });
 });
@@ -315,5 +317,27 @@ describe("market cost in the totals", () => {
   it("can come out negative when fills beat the market by more than the fees", () => {
     const s = summarize([leg("t1", -0.5), leg("t2", 0.1)]);
     expect(s.totalCostUsd).toBeCloseTo(-0.4 + 0.002, 9);
+  });
+});
+
+import { referenceQuality } from "@/lib/engine/market";
+
+describe("reference quality", () => {
+  it("prices only against references that are deep, fresh and steady", () => {
+    expect(referenceQuality({ sampleSize: 5, secondsBefore: 20, spreadPct: 2 })).toBe("ok");
+    expect(referenceQuality({ sampleSize: 1, secondsBefore: 84, spreadPct: 0 })).toBe("thin");
+    expect(referenceQuality({ sampleSize: 5, secondsBefore: 90, spreadPct: 1 })).toBe("stale");
+    expect(referenceQuality({ sampleSize: 5, secondsBefore: 10, spreadPct: 25 })).toBe("moving");
+  });
+
+  it("leaves a swap unpriced, not zero, when its reference fails", () => {
+    const user = tradeFor(ROUTE_V2);
+    const a = user.attributes;
+    const one: CgTrade[] = [{ ...user, id: "only", attributes: { ...a, tx_hash: "ONLY", tx_from_address: "OTHER", block_number: a.block_number - 1,
+      block_timestamp: new Date(Date.parse(a.block_timestamp) - 5000).toISOString() } }];
+    const r = autopsyTrade({ trade: user, poolTrades: one, tx: null });
+    expect(r.reference?.quality).toBe("thin");
+    expect(r.marketCostUsd).toBeNull();
+    expect(summarize([r]).pricedTrades).toBe(0);
   });
 });

@@ -105,7 +105,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   const reference = marketReference(trade, poolTrades);
   let marketCostUsd: number | null = null;
   let marketCostPct: number | null = null;
-  if (reference) {
+  // A swap is priced against the market only when the reference is trustworthy (market.ts).
+  if (reference?.quality === "ok") {
     marketCostUsd = costVsMarket(trade, reference.price) * quoteUsd(trade);
     marketCostPct = volumeUsd > 0 ? (marketCostUsd / volumeUsd) * 100 : null;
   }
@@ -145,7 +146,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
       const base = buy ? a.to_token_address : a.from_token_address;
       const quote = buy ? a.from_token_address : a.to_token_address;
       const lim = limitPrice(tx, pump, base, quote);
-      const ref = reference?.price;
+      // The limit is measured against the reference too, so it needs a trustworthy one.
+      const ref = reference?.quality === "ok" ? reference.price : undefined;
       if (lim !== null && ref && ref > 0) {
         const allowedBps = Math.round((buy ? lim / ref - 1 : 1 - lim / ref) * 10_000);
         // Routers that call PumpSwap internally often pass a zero/near-zero limit and enforce
@@ -197,6 +199,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
 export type WalletSummary = {
   /** unique transactions (multi-hop legs counted once) */
   trades: number;
+  /** transactions whose fill could be priced (a trustworthy market reference, or a confirmed sandwich) */
+  pricedTrades: number;
   volumeUsd: number;
   /** net of worse and better fills: the market reference is noisy both ways, so both count */
   marketCostUsd: number;
@@ -235,6 +239,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   // One entry per transaction: multi-hop legs share fees, volume and slippage settings.
   const txVolume = new Map<string, number>();
   const txCause = new Map<string, Cause>();
+  const priced = new Set<string>();
   const rank: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
 
   for (const t of autopsies) {
@@ -242,10 +247,12 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
       // For a sandwiched swap the pre-trade market comparison is unreliable (the price is being
       // moved on purpose), so its cost is the estimated share of what the attacker took instead.
       sandwichCostUsd += Math.max(0, t.sandwich.estimatedLossUsd);
+      priced.add(t.tx);
     } else if (t.marketCostUsd !== null) {
       // Each leg is compared with its own pool, so legs add up. Better fills count too: the
       // reference is a median of nearby trades, so it misses in both directions. Summing only the
       // misses that look like costs would push every total up.
+      priced.add(t.tx);
       if (t.marketCostUsd > 0) worseFillsUsd += t.marketCostUsd;
       else betterFillsUsd += t.marketCostUsd;
     }
@@ -269,6 +276,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
 
   return {
     trades: txVolume.size,
+    pricedTrades: priced.size,
     volumeUsd,
     marketCostUsd,
     worseFillsUsd,

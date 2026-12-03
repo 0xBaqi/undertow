@@ -24,6 +24,15 @@ export type Row = {
   sandwiched: boolean;
   sandwich: { estLossUsd: number; botGainUsd: number; victims: number; frontTx: string; backTx: string } | null;
   cause: Cause;
+  /** why the fill couldn't be priced, when it couldn't */
+  unpriced: "no-trades" | "thin" | "stale" | "moving" | null;
+};
+
+export const UNPRICED_TEXT: Record<NonNullable<Row["unpriced"]>, string> = {
+  "no-trades": "No earlier trades to compare",
+  thin: "Too few earlier trades to compare",
+  stale: "Market data too old to compare",
+  moving: "Price moving too fast to compare",
 };
 
 const WORST: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
@@ -62,6 +71,7 @@ export function rowsByTx(trades: TradeAutopsy[]): Row[] {
       sandwiched: legs.some((l) => l.cause === "SANDWICHED"),
       sandwich,
       cause: legs.map((l) => l.cause).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0],
+      unpriced: shownCost !== null ? null : primary.reference ? (primary.reference.quality === "ok" ? null : primary.reference.quality) : "no-trades",
     });
   }
   return rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));

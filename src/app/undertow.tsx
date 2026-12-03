@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, AUTHORITY_TEXT, bpsToPct, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, usd, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
 
 const EXAMPLE_WALLET = "FRx6NVCuciWmEjHA8veHMWP63uUR39mjDNyDxogtHcdk";
 
@@ -181,7 +181,7 @@ function TradeRow({ row, tokens, risk }: { row: Row; tokens: WalletAnalysis["tok
             <small>bot took {usd(row.sandwich.botGainUsd)} from {row.sandwich.victims} {row.sandwich.victims === 1 ? "trade" : "trades"}</small>
           </>
         ) : row.costPct === null ? (
-          <small>No earlier trades to compare</small>
+          <small>{UNPRICED_TEXT[row.unpriced ?? "no-trades"]}</small>
         ) : (
           <>
             <span className={row.costPct > 0 ? "worse" : "better"}>
@@ -292,7 +292,10 @@ function ReportView({ data }: { data: Report }) {
         <p className="context">
           That&apos;s <b>{pct(costPct)}</b> {s.totalCostUsd >= 0 ? "on top of" : "under"} <b>{usd(s.volumeUsd)}</b> in swaps
           {data.totalTradesInWindow > s.trades ? `, the latest ${s.trades} from the last 7 days` : " in the last 7 days"}. Each swap is compared with what
-          the same pool was trading at just before you, using CoinGecko trade data.
+          the same pool was trading at just before you, using CoinGecko trade data
+          {s.pricedTrades !== undefined && s.pricedTrades < s.trades
+            ? `. ${s.pricedTrades} of ${s.trades} could be priced; for the rest the price was moving too fast to say, so they count only their fees.`
+            : "."}
         </p>
       </div>
 

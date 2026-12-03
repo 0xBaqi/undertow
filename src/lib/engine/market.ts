@@ -18,7 +18,26 @@ export type MarketReference = {
   sampleSize: number;
   trades: string[]; // tx hashes used, so every reference can be checked
   secondsBefore: number; // age of the oldest sample relative to the user's trade
+  /** (highest − lowest sample price) / reference, % — how much the market moved within the samples */
+  spreadPct: number;
+  /** whether the reference is good enough to price the swap against (see referenceQuality) */
+  quality: ReferenceQuality;
 };
+
+export type ReferenceQuality = "ok" | "thin" | "stale" | "moving";
+
+/**
+ * Whether a reference can price a swap. Decided from the reference alone, never from the result,
+ * so dropping the ones that fail can't push the totals either way. In fast memecoins a thin or
+ * old reference mostly measures how far the price drifted, not how well the swap filled.
+ */
+export const REFERENCE_RULES = { minSamples: 3, maxAgeSec: 60, maxSpreadPct: 6 };
+export function referenceQuality(r: { sampleSize: number; secondsBefore: number; spreadPct: number }): ReferenceQuality {
+  if (r.sampleSize < REFERENCE_RULES.minSamples) return "thin";
+  if (r.secondsBefore > REFERENCE_RULES.maxAgeSec) return "stale";
+  if (r.spreadPct > REFERENCE_RULES.maxSpreadPct) return "moving";
+  return "ok";
+}
 
 export function marketReference(
   user: CgTrade,
@@ -47,7 +66,9 @@ export function marketReference(
   const mid = Math.floor(prices.length / 2);
   const price = prices.length % 2 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
   const oldest = Math.min(...before.map((t) => Date.parse(t.attributes.block_timestamp) / 1000));
-  return { price, sampleSize: before.length, trades: before.map((t) => t.attributes.tx_hash), secondsBefore: ts - oldest };
+  const spreadPct = ((prices[prices.length - 1] - prices[0]) / price) * 100;
+  const ref = { price, sampleSize: before.length, trades: before.map((t) => t.attributes.tx_hash), secondsBefore: ts - oldest, spreadPct };
+  return { ...ref, quality: referenceQuality(ref) };
 }
 
 /**
