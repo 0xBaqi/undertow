@@ -341,3 +341,20 @@ describe("reference quality", () => {
     expect(summarize([r]).pricedTrades).toBe(0);
   });
 });
+
+describe("slippage advice", () => {
+  const leg = (tx: string, used: number | null, allowed: number | null) =>
+    ({
+      tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: 10,
+      marketCostUsd: null, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: used,
+      limit: allowed === null ? null : { source: "jupiter", allowedBps: allowed }, networkFeeUsd: 0, tipUsd: 0,
+      feePaidByTrader: true, sandwich: null, cause: "CLEAN",
+    }) as Parameters<typeof summarize>[0][number];
+
+  it("compares used and allowed slippage on the same swaps", () => {
+    // a swap with no readable limit (router-set) must not drive the "needed" figure
+    const s = summarize([leg("t1", 40, 500), leg("t2", 70, 500), leg("t3", 2105, null)]);
+    expect(s.slippage.p90UsedBps).toBe(70);
+    expect(s.slippage.typicalAllowedBps).toBe(500);
+  });
+});

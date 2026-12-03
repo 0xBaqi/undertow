@@ -217,7 +217,7 @@ export type WalletSummary = {
   slippage: {
     /** median slippage the user allowed, across swaps where the limit is visible on-chain */
     typicalAllowedBps: number | null;
-    /** 90th percentile of slippage actually used on clean fills */
+    /** 90th percentile of slippage actually used, on clean fills whose limit is readable */
     p90UsedBps: number | null;
     /** a setting that would have filled ~90% of clean trades */
     suggestedBps: number | null;
@@ -263,7 +263,8 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     if (!prev || rank.indexOf(t.cause) < rank.indexOf(prev)) txCause.set(t.tx, t.cause);
     if (t.legIndex === 0) {
       if (t.limit) allowed.push(t.limit.allowedBps);
-      if (t.usedSlippageBps !== null && t.cause !== "SANDWICHED" && t.cause !== "FAILED") usedClean.push(t.usedSlippageBps);
+      // "Needed" comes from the same swaps as "allowed" (a readable limit), so the two compare like with like.
+      if (t.limit && t.usedSlippageBps !== null && t.cause !== "SANDWICHED" && t.cause !== "FAILED") usedClean.push(t.usedSlippageBps);
     }
   }
   for (const v of txVolume.values()) volumeUsd += v;
