@@ -58,20 +58,31 @@ export type AutopsyInput = {
    * Multi-hop swaps (token -> SOL -> USDC) show up as one CoinGecko trade per leg, all in one tx.
    * Fees, tips and the quote check belong to the tx, so they're attributed to leg 0 only.
    */
-  leg?: { index: number; count: number; outputMint: string; outputAmount: string };
+  leg?: Leg;
 };
 
+/**
+ * ambiguous: the legs end in more than one token. A Jupiter route has one output, so CoinGecko's
+ * legs don't describe the quoted route and the quote can't be checked against them.
+ */
+export type Leg = { index: number; count: number; outputMint: string; outputAmount: string; ambiguous?: boolean };
+
 /** Group a wallet's trades into transactions and describe each leg. */
-export function legsByTx(trades: CgTrade[]): Map<string, { index: number; count: number; outputMint: string; outputAmount: string }> {
+export function legsByTx(trades: CgTrade[]): Map<string, Leg> {
   const groups = new Map<string, CgTrade[]>();
   for (const t of trades) groups.set(t.attributes.tx_hash, [...(groups.get(t.attributes.tx_hash) ?? []), t]);
-  const out = new Map<string, { index: number; count: number; outputMint: string; outputAmount: string }>();
+  const out = new Map<string, Leg>();
   for (const legs of groups.values()) {
     // Final output: a leg's output that no other leg spends.
     const spent = new Set(legs.map((l) => l.attributes.from_token_address));
-    const final = legs.find((l) => !spent.has(l.attributes.to_token_address)) ?? legs[legs.length - 1];
+    const finals = legs.filter((l) => !spent.has(l.attributes.to_token_address));
+    const final = finals[0] ?? legs[legs.length - 1];
+    const ambiguous = new Set(finals.map((l) => l.attributes.to_token_address)).size > 1;
     legs.forEach((l, i) =>
-      out.set(l.id, { index: i, count: legs.length, outputMint: final.attributes.to_token_address, outputAmount: final.attributes.to_token_amount }),
+      out.set(l.id, {
+        index: i, count: legs.length, outputMint: final.attributes.to_token_address, outputAmount: final.attributes.to_token_amount,
+        ...(ambiguous ? { ambiguous } : {}),
+      }),
     );
   }
   return out;
@@ -86,6 +97,7 @@ export function toRaw(amount: string, decimals: number): bigint {
 const LOOSE_SLIPPAGE_BPS = 1000; // 10%: allowed, whether or not it was used
 const HIGH_IMPACT_PCT = 3;
 const PLAUSIBLE_LIMIT_BPS = 5000; // above 50% we assume the router, not the user, set it
+const MAX_ABOVE_QUOTE = 0.05; // fills rarely beat Jupiter's quote by more than a few percent
 
 function solUsdFrom(t: CgTrade): number | undefined {
   const a = t.attributes;
@@ -117,7 +129,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   // The trader is CoinGecko's tx_from_address, not necessarily the fee payer: gasless apps and
   // relayers sign first and pay the fee on the trader's behalf.
   const trader = a.tx_from_address;
-  if (primary && tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
+  if (primary && !leg?.ambiguous && tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
     // What the swap produced, as recorded by CoinGecko. Balance changes can't be used: apps may
     // forward the output (swap-and-send) or take a fee from it after the swap.
     const decimals = mintDecimals(tx, outputMint);
@@ -128,7 +140,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
       const used = Math.max(0, Math.round(frac * 10_000));
       // Jupiter rejects fills worse than the allowed slippage, so a larger "used" figure means the
       // output went somewhere we can't attribute (e.g. forwarded on). Don't show a wrong number.
-      if (used <= jupiter.slippageBps + 5) {
+      // The same goes the other way: a fill far above the quote means we matched the wrong output.
+      if (used <= jupiter.slippageBps + 5 && frac >= -MAX_ABOVE_QUOTE) {
         usedSlippageBps = used;
         // Value the shortfall at this leg's USD size (all legs of a route carry ~the same value).
         executionShortfallUsd = frac * volumeUsd;
@@ -291,7 +304,10 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const marketCostUsd = worseFillsUsd + betterFillsUsd;
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
-  const suggested = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
+  const typicalAllowedBps = pct(allowed, 0.5);
+  const raw = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
+  // Only a setting tighter than what the user already allows is advice.
+  const suggested = raw !== null && (typicalAllowedBps === null || raw < typicalAllowedBps) ? raw : null;
 
   let atLimitUsd = 0, atSuggestedUsd = 0, measured = 0, wouldFill = 0;
   for (const l of limited) {
@@ -320,6 +336,6 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,
     exposure: { swaps: limited.length, atLimitUsd, atSuggestedUsd: suggested === null ? null : atSuggestedUsd, measured, wouldFill },
-    slippage: { typicalAllowedBps: pct(allowed, 0.5), p90UsedBps: p90, suggestedBps: suggested },
+    slippage: { typicalAllowedBps, p90UsedBps: p90, suggestedBps: suggested },
   };
 }

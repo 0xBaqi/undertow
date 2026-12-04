@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
 import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
 
-const EXAMPLE_WALLET = "FRx6NVCuciWmEjHA8veHMWP63uUR39mjDNyDxogtHcdk";
+const EXAMPLE_WALLET = "Av3xWHJ5EsoLZag6pr7LKbrGgLRTaykXomDD5kBhL9YQ";
 
 type State =
   | { kind: "idle" }
@@ -114,6 +114,8 @@ function Sounding({ data }: { data: WalletAnalysis }) {
   );
 }
 
+const WIDE_OPEN_BPS = 1000; // 10%, the engine's "loose slippage" line
+
 function Fix({ data }: { data: WalletAnalysis }) {
   const { typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggest } = data.summary.slippage;
   const ex = data.summary.exposure; // missing on older cached reports
@@ -136,6 +138,19 @@ function Fix({ data }: { data: WalletAnalysis }) {
             A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
           </p>
         )}
+        <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
+      </section>
+    );
+  }
+  if (allowed !== null && allowed >= WIDE_OPEN_BPS) {
+    // Never call a wide limit "right", even when a few fills used most of it: those fills were in
+    // thin pools, and the limit still lets a bot take that much of every swap.
+    return (
+      <section className="fix" aria-labelledby="fix-h">
+        <h2 id="fix-h">Your slippage limit is wide open</h2>
+        <p>
+          You usually allow <b>{bpsToPct(allowed)}</b>. A bot can take up to that much of a swap before it fails. Most swaps need less than 2%; set it as tight as the tokens you trade allow.
+        </p>
         <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
       </section>
     );

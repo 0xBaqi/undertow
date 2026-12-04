@@ -217,6 +217,13 @@ describe("multi-hop swaps", () => {
     expect(m.get("a")!.outputAmount).toBe(legs[1].attributes.to_token_amount);
   });
 
+  it("flags legs that end in two different tokens (real shape: QLOOT→WBTC, WBTC→USDC, WBTC→cbBTC)", () => {
+    const odd = [leg("x", "WBTC", "USDC", 77), leg("y", "WBTC", "cbBTC", 103), leg("z", "QLOOT", "WBTC", 183)];
+    const m = legsByTx(odd);
+    expect(m.get("x")!.ambiguous).toBe(true);
+    expect(legsByTx(legs).get("a")!.ambiguous).toBeUndefined();
+  });
+
   it("counts a two-leg swap as one transaction with one volume", () => {
     const m = legsByTx(legs);
     const r = legs.map((t) => autopsyTrade({ trade: t, poolTrades: [], tx: null, leg: m.get(t.id) }));
@@ -312,6 +319,14 @@ describe("market cost in the totals", () => {
     expect(s.betterFillsUsd).toBeCloseTo(-0.34, 9);
     expect(s.marketCostUsd).toBeCloseTo(1.48, 9);
     expect(s.totalCostUsd).toBeCloseTo(1.48 + 0.004, 9);
+  });
+
+  it("never suggests a setting at or above what the user already allows", () => {
+    const wide = (tx: string, used: number) => ({ ...leg(tx, null), limit: { source: "jupiter" as const, allowedBps: 10_000 }, usedSlippageBps: used });
+    const s = summarize([wide("t1", 9707), wide("t2", 0)]);
+    expect(s.slippage.typicalAllowedBps).toBe(10_000);
+    expect(s.slippage.suggestedBps).toBeNull();
+    expect(s.exposure.atSuggestedUsd).toBeNull();
   });
 
   it("can come out negative when fills beat the market by more than the fees", () => {
