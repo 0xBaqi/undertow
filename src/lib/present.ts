@@ -121,6 +121,16 @@ export function describe(row: Row, tokens: WalletAnalysis["tokens"]) {
   return { verb: "Bought", main: sym(row.outputMint), rest: `with ${sym(row.inputMint)}` };
 }
 
+/** "on 3 Dec" or "from 2 to 4 Dec" (UTC), for the dates a report covers. */
+export function dateSpan(fromMs: number, toMs: number) {
+  const f = (ms: number, month: boolean) =>
+    new Date(ms).toLocaleDateString("en-GB", { day: "numeric", ...(month ? { month: "short" } : {}), timeZone: "UTC" });
+  const a = new Date(fromMs), b = new Date(toMs);
+  if (a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10)) return `on ${f(toMs, true)}`;
+  const sameMonth = a.getUTCMonth() === b.getUTCMonth() && a.getUTCFullYear() === b.getUTCFullYear();
+  return `from ${f(fromMs, !sameMonth)} to ${f(toMs, true)}`;
+}
+
 export const RISK_TEXT: Record<RiskWarning, { short: string; long: string }> = {
   HONEYPOT: { short: "Flagged as a honeypot", long: "CoinGecko flags it as a honeypot: selling may be blocked." },
   MINT_AUTHORITY: { short: "More can be minted", long: "Someone still holds the mint authority and can create more supply." },

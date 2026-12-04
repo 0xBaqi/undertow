@@ -1,4 +1,5 @@
 // CoinGecko onchain API client (Pro / Analyst plan).
+import { cleanLabel } from "../clean";
 // Every number Undertow shows traces back to one of these calls.
 // Docs: https://docs.coingecko.com/reference/onchain-wallets-overview
 
@@ -122,7 +123,7 @@ export async function tokensMulti(addresses: string[]): Promise<Record<string, T
     );
     for (const t of res.data) {
       const a = t.attributes;
-      out[a.address] = { symbol: a.symbol, name: a.name, image: a.image_url && a.image_url !== "missing.png" ? a.image_url : undefined };
+      out[a.address] = { symbol: cleanLabel(a.symbol, 16), name: cleanLabel(a.name), image: a.image_url && a.image_url !== "missing.png" ? a.image_url : undefined };
     }
   }
   return out;

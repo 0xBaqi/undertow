@@ -85,7 +85,7 @@ export function genericCard(headers?: Record<string, string>) {
         <div style={{ display: "flex", alignItems: "center", gap: 40, padding: "48px 80px", fontSize: 30, color: C.kelp }}>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}><Flag color={C.green} /> calm fills</div>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}><Flag color={C.yellow} /> loose slippage</div>
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}><Flag color={C.red} /> sandwiched</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 14 }}><Flag color={C.red} /> moved the price</div>
         </div>
       }
     />,

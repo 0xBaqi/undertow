@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, AUTHORITY_TEXT, bpsToPct, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
 
 const EXAMPLE_WALLET = "FRx6NVCuciWmEjHA8veHMWP63uUR39mjDNyDxogtHcdk";
 
@@ -276,6 +276,9 @@ function ReportView({ data }: { data: Report }) {
   const flags = flagCounts(rows);
   const [copied, setCopied] = useState(false);
   const costPct = s.volumeUsd > 0 ? (s.totalCostUsd / s.volumeUsd) * 100 : 0;
+  // The real dates covered: with a busy wallet the latest 20 swaps can span a day or two, not the week.
+  const times = data.trades.map((t) => Date.parse(t.time)).filter(Number.isFinite);
+  const span = times.length ? dateSpan(Math.min(...times), Math.max(...times)) : null;
   // Links carry the signed snapshot so X shows this wallet's own number on the card.
   const sharePath = `/r/${data.wallet}${data.share ? `?s=${encodeURIComponent(data.share)}` : ""}`;
   const shareUrl = typeof window === "undefined" ? sharePath : new URL(sharePath, window.location.origin).toString();
@@ -301,7 +304,8 @@ function ReportView({ data }: { data: Report }) {
         <p className="lead">{s.totalCostUsd >= 0 ? "more than the market." : "better than the market, after fees."}</p>
         <p className="context">
           That&apos;s <b>{pct(costPct)}</b> {s.totalCostUsd >= 0 ? "on top of" : "under"} <b>{usd(s.volumeUsd)}</b> in swaps
-          {data.totalTradesInWindow > s.trades ? `, the latest ${s.trades} from the last 7 days` : " in the last 7 days"}. Each swap is compared with what
+          {span ? `, ${span}` : ""}
+          {data.totalTradesInWindow > s.trades ? ` (your latest ${s.trades} of ${data.totalTradesInWindow} in the last 7 days)` : ""}. Each swap is compared with what
           the same pool was trading at just before you, using CoinGecko trade data
           {s.pricedTrades !== undefined && s.pricedTrades < s.trades
             ? `. ${s.pricedTrades} of ${s.trades} could be priced; for the rest the price was moving too fast to say, so they count only their fees.`
