@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
 import { decodeSnapshot, encodeSnapshot, type Snapshot } from "@/lib/share";
 
 const W = "9XqwcSGu1bqf9wPNjaG22avEqtRa2RKmsShAw5sKoEjv";
 const snap: Snapshot = {
   wallet: W, at: 1764720000, trades: 20, volumeUsd: 1234.567, totalCostUsd: 12.345, sandwichCostUsd: 2.28,
   sandwiched: 1, calm: 14, caution: 4, hazard: 2, typicalAllowedBps: 500, p90UsedBps: 70, suggestedBps: 100,
+  exposedUsd: 61.73, exposedAtSuggestedUsd: 12.35,
 };
 
 describe("share snapshot", () => {
@@ -20,6 +22,12 @@ describe("share snapshot", () => {
     const t = encodeSnapshot(snap)!;
     expect(t).toMatch(/^[\w-]+\.[\w-]+$/);
     expect(decodeSnapshot(t, W)).toEqual({ ...snap, volumeUsd: 1234.57, totalCostUsd: 12.35 });
+  });
+
+  it("still reads tokens made before the exposure fields existed", () => {
+    const body = Buffer.from(JSON.stringify([1, W, snap.at, 20, 123457, 1235, 228, 1, 14, 4, 2, 500, 70, 100])).toString("base64url");
+    const sig = createHmac("sha256", Buffer.from("test-secret")).update(body).digest().subarray(0, 16).toString("base64url");
+    expect(decodeSnapshot(`${body}.${sig}`, W)).toMatchObject({ trades: 20, exposedUsd: null, exposedAtSuggestedUsd: null });
   });
 
   it("rejects a token moved to another wallet", () => {

@@ -27,6 +27,9 @@ export type Snapshot = {
   /** most slippage the clean fills actually used (90th percentile), what the site calls "needed" */
   p90UsedBps: number | null;
   suggestedBps: number | null;
+  /** slippage exposure (see WalletSummary.exposure); null on older tokens */
+  exposedUsd: number | null;
+  exposedAtSuggestedUsd: number | null;
 };
 
 const VERSION = 1;
@@ -60,6 +63,8 @@ export function snapshotOf(data: WalletAnalysis): Snapshot | null {
     typicalAllowedBps: s.slippage.typicalAllowedBps,
     p90UsedBps: s.slippage.p90UsedBps,
     suggestedBps: s.slippage.suggestedBps,
+    exposedUsd: s.exposure.swaps > 0 ? s.exposure.atLimitUsd : null,
+    exposedAtSuggestedUsd: s.exposure.swaps > 0 ? s.exposure.atSuggestedUsd : null,
   };
 }
 
@@ -73,6 +78,9 @@ export function encodeSnapshot(snap: Snapshot | null): string | null {
       JSON.stringify([
         VERSION, snap.wallet, snap.at, snap.trades, cents(snap.volumeUsd), cents(snap.totalCostUsd), cents(snap.sandwichCostUsd),
         snap.sandwiched, snap.calm, snap.caution, snap.hazard, snap.typicalAllowedBps, snap.p90UsedBps, snap.suggestedBps,
+        // appended fields: tokens made before them still decode
+        snap.exposedUsd === null ? null : cents(snap.exposedUsd),
+        snap.exposedAtSuggestedUsd === null ? null : cents(snap.exposedAtSuggestedUsd),
       ]),
     ),
   );
@@ -91,10 +99,12 @@ export function decodeSnapshot(token: string | null | undefined, wallet: string)
   try {
     const a = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     if (!Array.isArray(a) || a[0] !== VERSION || a[1] !== wallet) return null;
-    const [, w, at, trades, vol, total, sand, sandwiched, calm, caution, hazard, allowed, used, suggested] = a;
+    const [, w, at, trades, vol, total, sand, sandwiched, calm, caution, hazard, allowed, used, suggested, exposed, exposedSug] = a;
+    const money = (v: unknown) => (typeof v === "number" ? v / 100 : null);
     return {
       wallet: w, at, trades, volumeUsd: vol / 100, totalCostUsd: total / 100, sandwichCostUsd: sand / 100,
       sandwiched, calm, caution, hazard, typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggested,
+      exposedUsd: money(exposed), exposedAtSuggestedUsd: money(exposedSug),
     };
   } catch {
     return null;

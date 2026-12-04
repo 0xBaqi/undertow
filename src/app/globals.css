@@ -370,3 +370,4 @@ a { color: inherit; }
 }
 .sounding .offset dd { color: var(--flag-green); }
 .sounding .offset .swatch { background: transparent; border: 1.5px solid var(--flag-green); box-sizing: border-box; }
+.fix p.note { font-size: 0.8125rem; color: var(--silt); }

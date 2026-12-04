@@ -112,7 +112,9 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
   const note =
     s.sandwiched > 0
       ? `${s.sandwiched} sandwiched, ${usd(s.sandwichCostUsd)} taken by bots (est.)`
-      : s.typicalAllowedBps !== null && s.suggestedBps !== null && s.p90UsedBps !== null && s.typicalAllowedBps > s.suggestedBps * 1.5
+      : s.typicalAllowedBps !== null && s.suggestedBps !== null && s.exposedUsd !== null && s.exposedAtSuggestedUsd !== null && s.typicalAllowedBps > s.suggestedBps * 1.5
+        ? `${bpsToPct(s.typicalAllowedBps)} slippage left ${usd(s.exposedUsd)} open to bots, ${bpsToPct(s.suggestedBps)} would leave ${usd(s.exposedAtSuggestedUsd)}`
+        : s.typicalAllowedBps !== null && s.suggestedBps !== null && s.p90UsedBps !== null && s.typicalAllowedBps > s.suggestedBps * 1.5
         ? `allows ${bpsToPct(s.typicalAllowedBps)} slippage, ${s.p90UsedBps === 0 ? "fills used none of it" : `fills needed ${bpsToPct(s.p90UsedBps)}`}`
         : null;
   const flag = (color: string, n: number, label: string) => (

@@ -116,6 +116,7 @@ function Sounding({ data }: { data: WalletAnalysis }) {
 
 function Fix({ data }: { data: WalletAnalysis }) {
   const { typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggest } = data.summary.slippage;
+  const ex = data.summary.exposure; // missing on older cached reports
   if (allowed !== null && suggest !== null && used !== null && allowed > suggest * 1.5) {
     return (
       <section className="fix" aria-labelledby="fix-h">
@@ -124,9 +125,18 @@ function Fix({ data }: { data: WalletAnalysis }) {
           You usually allow <b>{bpsToPct(allowed)}</b>.{" "}
           {used === 0 ? <>Your fills came in at or better than the quote, so none of it was used.</> : <>Your fills never needed more than <b>{bpsToPct(used)}</b>.</>}
         </p>
-        <p>
-          A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
-        </p>
+        {ex && ex.swaps > 0 && ex.atSuggestedUsd !== null ? (
+          <p>
+            Those limits left <b>{usd(ex.atLimitUsd)}</b> of {ex.swaps === 1 ? "this swap" : `these ${ex.swaps} swaps`} open to bots: the most one could
+            have taken before your swap failed. At {bpsToPct(suggest)} that drops to <b>{usd(ex.atSuggestedUsd)}</b>
+            {ex.measured > 0 ? `, and ${ex.wouldFill} of the ${ex.measured} we could measure would still have filled` : ""}.
+          </p>
+        ) : (
+          <p>
+            A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
+          </p>
+        )}
+        <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
       </section>
     );
   }

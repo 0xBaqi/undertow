@@ -358,3 +358,29 @@ describe("slippage advice", () => {
     expect(s.slippage.typicalAllowedBps).toBe(500);
   });
 });
+
+describe("slippage exposure", () => {
+  const leg = (tx: string, vol: number, used: number | null, allowed: number | null, cause: "CLEAN" | "SANDWICHED" = "CLEAN") =>
+    ({
+      tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: vol,
+      marketCostUsd: null, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: used,
+      limit: allowed === null ? null : { source: "jupiter", allowedBps: allowed }, networkFeeUsd: 0, tipUsd: 0,
+      feePaidByTrader: true, sandwich: null, cause,
+    }) as Parameters<typeof summarize>[0][number];
+
+  it("is size × allowed slippage, capped at the suggestion, from readable limits only", () => {
+    const s = summarize([leg("a", 200, 0, 500), leg("b", 100, 20, 500), leg("c", 1000, null, null)]);
+    // p90 used = 20 bps → suggested 50 bps
+    expect(s.slippage.suggestedBps).toBe(50);
+    expect(s.exposure.swaps).toBe(2);
+    expect(s.exposure.atLimitUsd).toBeCloseTo(200 * 0.05 + 100 * 0.05, 9);
+    expect(s.exposure.atSuggestedUsd).toBeCloseTo(200 * 0.005 + 100 * 0.005, 9);
+    expect(s.exposure).toMatchObject({ measured: 2, wouldFill: 2 });
+  });
+
+  it("never raises a limit that was already tighter than the suggestion", () => {
+    const s = summarize([leg("a", 100, 10, 30), leg("b", 100, 0, 500)]);
+    expect(s.slippage.suggestedBps).toBe(50);
+    expect(s.exposure.atSuggestedUsd).toBeCloseTo(100 * 0.003 + 100 * 0.005, 9);
+  });
+});

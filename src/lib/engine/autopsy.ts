@@ -214,6 +214,19 @@ export type WalletSummary = {
   totalCostUsd: number;
   sandwichedCount: number;
   causes: Record<Cause, number>;
+  /**
+   * How much of these swaps the slippage limits left open: size × allowed slippage, the most a bot
+   * could take before the swap fails. A ceiling, not a loss. Only swaps whose limit is readable.
+   */
+  exposure: {
+    swaps: number;
+    atLimitUsd: number;
+    /** the same swaps, capped at the suggested setting */
+    atSuggestedUsd: number | null;
+    /** of the swaps whose used slippage is known, how many fit inside the suggested setting */
+    measured: number;
+    wouldFill: number;
+  };
   slippage: {
     /** median slippage the user allowed, across swaps where the limit is visible on-chain */
     typicalAllowedBps: number | null;
@@ -240,6 +253,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const txVolume = new Map<string, number>();
   const txCause = new Map<string, Cause>();
   const priced = new Set<string>();
+  const limited: { tx: string; allowedBps: number; usedBps: number | null }[] = [];
   const rank: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
 
   for (const t of autopsies) {
@@ -262,7 +276,11 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     const prev = txCause.get(t.tx);
     if (!prev || rank.indexOf(t.cause) < rank.indexOf(prev)) txCause.set(t.tx, t.cause);
     if (t.legIndex === 0) {
-      if (t.limit) allowed.push(t.limit.allowedBps);
+      if (t.limit) {
+        allowed.push(t.limit.allowedBps);
+        const clean = t.cause !== "SANDWICHED" && t.cause !== "FAILED";
+        limited.push({ tx: t.tx, allowedBps: t.limit.allowedBps, usedBps: clean ? t.usedSlippageBps : null });
+      }
       // "Needed" comes from the same swaps as "allowed" (a readable limit), so the two compare like with like.
       if (t.limit && t.usedSlippageBps !== null && t.cause !== "SANDWICHED" && t.cause !== "FAILED") usedClean.push(t.usedSlippageBps);
     }
@@ -274,6 +292,17 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
   const suggested = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
+
+  let atLimitUsd = 0, atSuggestedUsd = 0, measured = 0, wouldFill = 0;
+  for (const l of limited) {
+    const vol = txVolume.get(l.tx) ?? 0;
+    atLimitUsd += (vol * l.allowedBps) / 10_000;
+    if (suggested !== null) atSuggestedUsd += (vol * Math.min(l.allowedBps, suggested)) / 10_000;
+    if (l.usedBps !== null && suggested !== null) {
+      measured++;
+      if (l.usedBps <= suggested) wouldFill++;
+    }
+  }
 
   return {
     trades: txVolume.size,
@@ -290,6 +319,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     totalCostUsd: marketCostUsd + sandwichCostUsd + feesUsd + tipsUsd,
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,
+    exposure: { swaps: limited.length, atLimitUsd, atSuggestedUsd: suggested === null ? null : atSuggestedUsd, measured, wouldFill },
     slippage: { typicalAllowedBps: pct(allowed, 0.5), p90UsedBps: p90, suggestedBps: suggested },
   };
 }
