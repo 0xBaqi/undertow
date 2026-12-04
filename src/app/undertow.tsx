@@ -114,6 +114,10 @@ function Sounding({ data }: { data: WalletAnalysis }) {
   );
 }
 
+// CoinGecko pages stop at 10 × 300 trades, so a count at the cap means "at least".
+const TRADE_FETCH_CAP = 3000;
+const tradeCount = (n: number) => (n >= TRADE_FETCH_CAP ? `${TRADE_FETCH_CAP.toLocaleString("en-US")}+` : n.toLocaleString("en-US"));
+
 const WIDE_OPEN_BPS = 1000; // 10%, the engine's "loose slippage" line
 
 function Fix({ data }: { data: WalletAnalysis }) {
@@ -151,6 +155,11 @@ function Fix({ data }: { data: WalletAnalysis }) {
         <p>
           You usually allow <b>{bpsToPct(allowed)}</b>. A bot can take up to that much of a swap before it fails. Most swaps need less than 2%; set it as tight as the tokens you trade allow.
         </p>
+        {ex && ex.swaps > 0 ? (
+          <p>
+            Those limits left <b>{usd(ex.atLimitUsd)}</b> of {ex.swaps === 1 ? "this swap" : `these ${ex.swaps} swaps`} open to bots: the most one could have taken before your swap failed.
+          </p>
+        ) : null}
         <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
       </section>
     );
@@ -320,7 +329,7 @@ function ReportView({ data }: { data: Report }) {
         <p className="context">
           That&apos;s <b>{pct(costPct)}</b> {s.totalCostUsd >= 0 ? "on top of" : "under"} <b>{usd(s.volumeUsd)}</b> in swaps
           {span ? `, ${span}` : ""}
-          {data.totalTradesInWindow > s.trades ? ` (your latest ${s.trades} of ${data.totalTradesInWindow} in the last 7 days)` : ""}. Each swap is compared with what
+          {data.totalTradesInWindow > s.trades ? ` (your latest ${s.trades} of ${tradeCount(data.totalTradesInWindow)} in the last 7 days)` : ""}. Each swap is compared with what
           the same pool was trading at just before you, using CoinGecko trade data
           {s.pricedTrades !== undefined && s.pricedTrades < s.trades
             ? `. ${s.pricedTrades} of ${s.trades} could be priced; for the rest the price was moving too fast to say, so they count only their fees.`

@@ -116,6 +116,8 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
         ? `${bpsToPct(s.typicalAllowedBps)} slippage left ${usd(s.exposedUsd)} open to bots, ${bpsToPct(s.suggestedBps)} would leave ${usd(s.exposedAtSuggestedUsd)}`
         : s.typicalAllowedBps !== null && s.suggestedBps !== null && s.p90UsedBps !== null && s.typicalAllowedBps > s.suggestedBps * 1.5
         ? `allows ${bpsToPct(s.typicalAllowedBps)} slippage, ${s.p90UsedBps === 0 ? "fills used none of it" : `fills needed ${bpsToPct(s.p90UsedBps)}`}`
+        : s.typicalAllowedBps !== null && s.typicalAllowedBps >= 1000 && s.exposedUsd !== null && s.exposedUsd > 0
+        ? `${bpsToPct(s.typicalAllowedBps)} slippage left ${usd(s.exposedUsd)} open to bots`
         : null;
   const flag = (color: string, n: number, label: string) => (
     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -137,10 +139,12 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
       }
       below={
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", flexGrow: 1, gap: 30, padding: "0 80px 14px", fontSize: 28, color: C.kelp }}>
-          <div style={{ display: "flex", gap: 10 }}>
-            <span style={{ color: C.foam, fontWeight: 600 }}>{pct(costPct)}</span>
-            <span>{s.totalCostUsd >= 0 ? "on top of" : "under"} {usd(s.volumeUsd)} in swaps</span>
-            {note ? <span style={{ color: C.foam, marginLeft: 4 }}>· {note}</span> : null}
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex" }}>
+              <span style={{ color: C.foam, fontWeight: 600, marginRight: 10 }}>{pct(costPct)}</span>
+              <span>{s.totalCostUsd >= 0 ? "on top of" : "under"} {usd(s.volumeUsd)} in swaps</span>
+            </div>
+            {note ? <div style={{ display: "flex", color: C.foam, fontSize: 26 }}>{note}</div> : null}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 36 }}>
             {flag(C.green, s.calm, "calm")}
