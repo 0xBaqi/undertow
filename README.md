@@ -2,28 +2,65 @@
 
 **See what your Solana trades really cost.**
 
-Paste a wallet. Undertow prices every swap against the market at the moment it happened and shows the cost you never saw: worse-than-market fills, sandwich attacks, the slippage you allowed versus what you used, network fees and tips — in dollars, with a link to the data behind each number.
+Paste a Solana wallet. Undertow takes its latest 20 swaps from the last 7 days and prices each fill against the trades in the same pool just before it. It shows what the wallet paid on top of the market, which swaps were worst and why, how much room the slippage limits left for bots, the setting the fills actually needed, any confirmed sandwiches, and risk flags on the tokens traded. It only reads public data: no wallet connection and no sign-in.
+
+**Live: [undertow.baronal.xyz](https://undertow.baronal.xyz)** (press "Try an example wallet" if you don't have one handy)
 
 Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track.
 
-> Live at [undertow.baronal.xyz](https://undertow.baronal.xyz). Paste any Solana wallet to get its report.
+![Undertow report: net cost vs the market, cost breakdown, and the suggested slippage setting](docs/screenshots/report.png)
+
+## What you get
+
+**1. One number, with what's behind it.** The net cost of the latest swaps compared with the market, the real date range, and how many swaps could be priced. Better-than-market fills are netted against worse ones, so a wallet can come out ahead.
+
+**2. The setting that would have helped.** Where the slippage limit can be read on-chain (Jupiter and PumpSwap), Undertow compares what the wallet allowed with what its fills actually needed. It works out how much those limits left open to bots, and how much a tighter setting would have left. This is labelled as room a bot could use, never as money lost: a tighter limit saves nothing on a clean fill.
+
+**3. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, the limit it was sent with, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
+
+![Swap list with per-swap cost vs market and slippage limit](docs/screenshots/swaps-top.png)
+
+**4. Token risk.** Mint and freeze authority, trust score and holder concentration from CoinGecko, for every token the wallet traded.
+
+![Token risk table](docs/screenshots/risks.png)
+
+**5. A share card that can't be faked.** Every report has its own link (`/r/<wallet>`). On X, the preview shows that wallet's own numbers. They're signed on the server, so the card loads instantly without re-running the analysis, and nobody can edit the numbers or attach them to another wallet.
+
+| Typical wallet | Wallet with a 100% slippage limit |
+|---|---|
+| ![Share card](docs/screenshots/card.png) | ![Share card for a wide-open limit](docs/screenshots/card-wide-open.png) |
+
+<details>
+<summary>Home page and mobile</summary>
+
+![Home page](docs/screenshots/home.png)
+
+<img src="docs/screenshots/mobile.png" width="320" alt="Report on mobile">
+
+</details>
 
 ## How it works
 
-For each swap in a wallet:
+For each swap:
 
 | Step | Source |
 |---|---|
 | The wallet's swaps (pool, slot, amounts, USD prices) | CoinGecko — Trades by Wallet Address |
 | Market price just before the swap (median of earlier trades in the same pool) | CoinGecko — Trades within Time Range by Pool Address |
-| Sandwich check: same wallet trading before and after you in the same slot | CoinGecko pool trades + block order from Solana RPC |
-| Quote and slippage you allowed | Decoded from the Jupiter v6 instruction (route and route_v2 layouts, read from Jupiter's on-chain IDL) |
-| Network fee, Jito tips, rent | Solana RPC transaction metadata |
-| Token risk (mint/freeze authority, honeypot, trust score) | CoinGecko — Token Info |
+| Sandwich check: the same wallet trading right before and right after you in the same slot | CoinGecko pool trades + block order from Solana RPC |
+| Quote and the slippage you allowed | Decoded from the Jupiter v6 instruction (route and route_v2 layouts) or the PumpSwap limit price |
+| Network fee, Jito tips | Solana RPC transaction metadata |
+| Token names and risk (mint/freeze authority, honeypot, trust score, holders) | CoinGecko — Tokens Multi, Token Info |
 
-Every report has its own link (`/r/<wallet>`). When you share it, the preview card on X shows that wallet's own number. The numbers in the link are signed on the server, so the card draws them without re-running the analysis, and nobody can edit them or move them to another wallet.
+Anomalous trades are requested explicitly (`include_anomalous=true`). CoinGecko hides them by default, and bad fills are exactly what Undertow exists to find.
 
-Anomalous trades are requested explicitly (`include_anomalous=true`): CoinGecko hides them by default, and bad fills are what Undertow exists to find.
+Engine rules that keep the numbers honest:
+
+- **The trader is CoinGecko's `tx_from_address`**, not whoever paid the fee. Fees and tips count only when the trader paid them (gasless apps and relayers often pay instead).
+- **A swap is priced only against a trustworthy reference:** at least 3 earlier trades, the oldest within 60 s, all within 6% of each other. The rule looks only at the reference, never at the result, so it can't push totals either way. Swaps that fail the rule count only their fees, and the page says how many could be priced.
+- **"Slippage used" is Jupiter's quote vs the recorded output.** A value above the allowed limit means the output went somewhere it can't be attributed to, so it's never shown. Multi-hop legs that don't add up to a single route are skipped.
+- **Advice compares like with like:** "needed" and "allowed" come from the same swaps (the ones with a readable limit). A suggested setting is only shown when it's tighter than the current one. A limit of 10% or more is never called "right".
+- **Multi-hop swaps count once:** legs are grouped per transaction, so fees, volume and settings aren't double-counted.
 
 ## Accuracy
 
@@ -36,27 +73,78 @@ The track asks whether the numbers are right, so Undertow is audited against sou
 | Fill price inside the same candles | 77 / 77 |
 | Slippage used ≤ slippage allowed on Jupiter swaps | 0 violations |
 
-Bugs the audit caught and fixed: gasless swaps where a relayer pays the fee (fees were charged to the trader) and swap-and-send flows (slippage was measured on the trader's balance instead of the swap output). Both are regression-tested with the real transactions.
+Bugs found this way and fixed, each regression-tested with the real transaction:
 
-Run it on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
+- Gasless swaps: a relayer paid the fee, but the fee was charged to the trader.
+- Swap-and-send flows: slippage was measured on the trader's balance instead of the swap output.
+- Multi-hop routes whose CoinGecko legs end in two different tokens: these produced a fake "fills needed 97%", which led to telling a 100%-slippage wallet that its setting was fine.
+
+Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
 
 ## Known limits
 
 - Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
-- A swap is priced against the market only when its reference is trustworthy: at least 3 earlier trades, the oldest within 60 s, and within 6% of each other. Otherwise it shows why and counts only its fees. The rule looks at the reference, never the result, so it can't push totals either way. In fast memecoins this leaves a good share of swaps unpriced, and the page says how many.
-- Better-than-market fills are netted against worse ones. The reference is a median of nearby trades and misses in both directions; counting only the misses that look like costs would inflate every total.
 - Trades earlier in the same slot aren't in the reference, so a big trade just ahead of you in the same block can make a fill look better or worse than it was.
-- About 18% of swaps go through Jupiter, where the slippage limit is readable; apps that keep the setting off-chain show "limit set in app".
+- In fast memecoins a good share of swaps go unpriced (the price moved too much in the minute before). The page states how many.
+- Slippage limits are readable only on Jupiter and PumpSwap swaps. Apps that keep the setting off-chain show "limit set in app".
+- The report covers the latest 20 swaps from the last 7 days, which keeps each check around 15 s within the 60 s function limit. The verdict shows the real date range.
 - Token risk shows CoinGecko's data as reported. Holder concentration counts pools and exchanges as holders, so it's shown as context, not as a warning.
 
-## Setup
+## Run it yourself
+
+**You need:** Node.js 22 or newer, a CoinGecko API key (Analyst plan; free for Long Tail builders until 31 Dec 2026), and a Solana RPC URL (a free [Helius](https://helius.dev) key works; the public RPC is too rate-limited).
 
 ```bash
+git clone https://github.com/0xBaqi/undertow.git
+cd undertow
 npm install
-cp .env.example .env.local   # add your keys
-npm test                     # engine tests on real recorded Solana data
-npm run probe -- <wallet>    # live check of every CoinGecko endpoint used
-npm run dev
+cp .env.example .env.local     # then fill in the keys below
+npm test                       # 51 engine tests on real recorded Solana data, no keys needed
+npm run dev                    # http://localhost:3000
 ```
 
-Data by [CoinGecko API](https://www.coingecko.com/en/api).
+`.env.local`:
+
+| Variable | Required | What it is |
+|---|---|---|
+| `COINGECKO_API_KEY` | yes | CoinGecko Pro API key (sent as `x-cg-pro-api-key`) |
+| `SOLANA_RPC_URL` | yes | e.g. `https://mainnet.helius-rpc.com/?api-key=…` |
+| `NEXT_PUBLIC_SITE_URL` | for share cards | Public URL of the site, for absolute links in previews (`http://localhost:3000` locally) |
+| `SHARE_SECRET` | no | Signs share-card numbers. Without it, a key derived from the CoinGecko key is used. |
+
+If a key is missing, the page says which one instead of failing silently. Keys stay in `.env.local`, which git ignores.
+
+Other commands:
+
+| Command | What it does |
+|---|---|
+| `npm run probe -- <wallet>` | Live check of every CoinGecko endpoint Undertow uses |
+| `npx tsx scripts/autopsy-wallet.mts <wallet>` | Full analysis of one wallet in the terminal |
+| `npx tsx scripts/audit.mts <wallet> …` | The independent accuracy audit above |
+| `npm run build && npm start` | Production build |
+| `npm run lint` | ESLint |
+
+The analysis is also available as JSON: `GET /api/analyze?wallet=<address>`. Results are cached for 10 minutes, with a limit of 10 analyses per IP per 10 minutes.
+
+## Code map
+
+```
+src/lib/sources/coingecko.ts   wallet trades, pool trades, token info, tokens/multi, OHLCV
+src/lib/sources/solana.ts      RPC (getTransaction, block order)
+src/lib/engine/jupiter.ts      Jupiter v6 instruction decoding (route / route_v2)
+src/lib/engine/pumpswap.ts     PumpSwap limit price (buy / sell / buy_exact_quote_in, v2)
+src/lib/engine/market.ts       market reference and its quality gate
+src/lib/engine/sandwich.ts     single-slot sandwich detection and victim loss
+src/lib/engine/txcosts.ts      network fee, Jito tips, who paid
+src/lib/engine/risk.ts         token risk
+src/lib/engine/autopsy.ts      per-swap autopsy and wallet summary
+src/lib/analyze.ts             pipeline (4 workers)
+src/app/api/analyze/route.ts   API: validation, cache, rate limit, signed share token
+src/lib/share.ts, og.tsx       signed snapshots and share cards
+src/app/undertow.tsx           the UI
+test/                          vitest, with real recorded transactions in test/fixtures
+```
+
+Stack: Next.js 15 (App Router, TypeScript), vitest, deployed on Vercel. Security headers (CSP, HSTS, frame-deny, nosniff) are set in `next.config.ts`.
+
+Market data by [CoinGecko API](https://www.coingecko.com/en/api). Transactions from Solana.

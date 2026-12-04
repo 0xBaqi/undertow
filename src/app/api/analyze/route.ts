@@ -24,6 +24,13 @@ export async function GET(req: NextRequest) {
   const wallet = req.nextUrl.searchParams.get("wallet")?.trim() ?? "";
   if (!isSolanaAddress(wallet)) return json({ error: "That doesn't look like a Solana wallet address." }, 400);
 
+  // A self-hosted copy without keys should say so, not "try again" (names only, never values).
+  const missing = [
+    !process.env.COINGECKO_API_KEY && "COINGECKO_API_KEY",
+    process.env.SOLANA_RPC_URL?.includes("YOUR_KEY") && "SOLANA_RPC_URL",
+  ].filter(Boolean);
+  if (missing.length) return json({ error: `This server isn't set up yet: add ${missing.join(" and ")} to .env.local (see README).` }, 500);
+
   const cached = cache.get(wallet);
   if (cached && Date.now() - cached.at < CACHE_MS) return json({ ...cached.data, cached: true });
 
