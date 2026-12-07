@@ -66,7 +66,14 @@ export type AutopsyInput = {
  * ambiguous: the legs end in more than one token. A Jupiter route has one output, so CoinGecko's
  * legs don't describe the quoted route and the quote can't be checked against them.
  */
-export type Leg = { index: number; count: number; outputMint: string; outputAmount: string; ambiguous?: boolean };
+export type Leg = {
+  index: number;
+  count: number;
+  outputMint: string;
+  /** every final leg's output in outputMint: a split route rejoins into the same token in several legs */
+  outputAmounts: string[];
+  ambiguous?: boolean;
+};
 
 /** Group a wallet's trades into transactions and describe each leg. */
 export function legsByTx(trades: CgTrade[]): Map<string, Leg> {
@@ -79,9 +86,13 @@ export function legsByTx(trades: CgTrade[]): Map<string, Leg> {
     const finals = legs.filter((l) => !spent.has(l.attributes.to_token_address));
     const final = finals[0] ?? legs[legs.length - 1];
     const ambiguous = new Set(finals.map((l) => l.attributes.to_token_address)).size > 1;
+    const outputMint = final.attributes.to_token_address;
+    const outputAmounts = finals.length
+      ? finals.filter((l) => l.attributes.to_token_address === outputMint).map((l) => l.attributes.to_token_amount)
+      : [final.attributes.to_token_amount];
     legs.forEach((l, i) =>
       out.set(l.id, {
-        index: i, count: legs.length, outputMint: final.attributes.to_token_address, outputAmount: final.attributes.to_token_amount,
+        index: i, count: legs.length, outputMint, outputAmounts,
         ...(ambiguous ? { ambiguous } : {}),
       }),
     );
@@ -111,7 +122,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   const a = trade.attributes;
   const primary = !leg || leg.index === 0;
   const outputMint = leg?.outputMint ?? a.to_token_address;
-  const outputAmount = leg?.outputAmount ?? a.to_token_amount;
+  const outputAmounts = leg?.outputAmounts ?? [a.to_token_amount];
   const volumeUsd = Number(a.volume_in_usd);
   const sol = solUsdFrom(trade) ?? solUsd ?? 0;
 
@@ -134,7 +145,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     // What the swap produced, as recorded by CoinGecko. Balance changes can't be used: apps may
     // forward the output (swap-and-send) or take a fee from it after the swap.
     const decimals = mintDecimals(tx, outputMint);
-    const received = decimals === null ? 0n : toRaw(outputAmount, decimals);
+    const received = decimals === null ? 0n : outputAmounts.reduce((sum, x) => sum + toRaw(x, decimals), 0n);
     if (received > 0n) {
       const shortfallRaw = quote.quotedAmount - received;
       const frac = Number(shortfallRaw) / Number(quote.quotedAmount);

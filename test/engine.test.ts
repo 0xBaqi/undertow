@@ -214,7 +214,22 @@ describe("multi-hop swaps", () => {
     expect(m.get("a")).toMatchObject({ index: 0, count: 2, outputMint: "USDC" });
     expect(m.get("b")).toMatchObject({ index: 1, count: 2, outputMint: "USDC" });
     // the route's output amount comes from the final leg
-    expect(m.get("a")!.outputAmount).toBe(legs[1].attributes.to_token_amount);
+    expect(m.get("a")!.outputAmounts).toEqual([legs[1].attributes.to_token_amount]);
+  });
+
+  it("regression: a split route that rejoins counts every branch's output (real shape: tx Mj3NWZQN)", () => {
+    // SANTA→SOL, then SOL→USDC directly and SOL→JLP→USDC: 16 + 33 USDC against a 49 USDC quote.
+    // Using only the first branch made a 0.7% fill look like 34% slippage.
+    const split = [
+      { ...leg("p", "JLP", "USDC", 33), attributes: { ...leg("p", "JLP", "USDC", 33).attributes, to_token_amount: "33.1" } },
+      leg("q", "SOL", "JLP", 33),
+      { ...leg("r", "SOL", "USDC", 16), attributes: { ...leg("r", "SOL", "USDC", 16).attributes, to_token_amount: "15.72" } },
+      leg("s", "SANTA", "SOL", 50),
+    ];
+    const m = legsByTx(split);
+    expect(m.get("p")!.outputMint).toBe("USDC");
+    expect([...m.get("p")!.outputAmounts].sort()).toEqual(["15.72", "33.1"]);
+    expect(m.get("p")!.ambiguous).toBeUndefined();
   });
 
   it("flags legs that end in two different tokens (real shape: QLOOT→WBTC, WBTC→USDC, WBTC→cbBTC)", () => {
