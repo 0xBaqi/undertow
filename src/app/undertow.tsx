@@ -248,7 +248,7 @@ function TradeRow({ row, tokens, risk }: { row: Row; tokens: WalletAnalysis["tok
         ) : (
           <>
             <span className={row.costPct > 0 ? "worse" : "better"}>
-              {pct(row.costPct)} {row.costPct > 0 ? "worse" : "better"} than market
+              {pct(row.costPct)} {row.costPct > 0 ? "worse" : "better"}<span className="vs"> than market</span>
             </span>
             <small>
               {row.allowedBps === null

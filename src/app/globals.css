@@ -322,7 +322,8 @@ a { color: inherit; }
 @media (max-width: 700px) {
   .trade { grid-template-columns: 18px 1fr auto; row-gap: 0.25rem; }
   .trade .num.size { display: none; }
-  .trade .num > span { white-space: normal; }
+  .trade .num .vs { display: none; }
+  .trade .num { max-width: 9.5rem; }
   .trade .inline-size { display: inline; }
   .trade .meta { grid-column: 2 / -1; flex-direction: row; justify-content: space-between; gap: 1rem; }
 }
