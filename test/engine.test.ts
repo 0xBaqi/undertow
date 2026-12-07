@@ -143,7 +143,9 @@ describe("full autopsy on real swaps", () => {
     expect(results[0].cause).toBe("LOOSE_SLIPPAGE"); // 15% allowed
     const sum = summarize(results);
     expect(sum.trades).toBe(2);
-    expect(sum.slippage.suggestedBps).toBeGreaterThanOrEqual(50);
+    // two measured fills are too few to suggest a setting from
+    expect(sum.slippage.measured).toBe(2);
+    expect(sum.slippage.suggestedBps).toBeNull();
     console.table(results.map((r) => ({
       tx: r.tx.slice(0, 8), usd: r.volumeUsd.toFixed(2), costUsd: r.marketCostUsd?.toFixed(4),
       costPct: r.marketCostPct?.toFixed(2), allowedBps: r.quote?.slippageBps, usedBps: r.usedSlippageBps,
@@ -399,18 +401,28 @@ describe("slippage exposure", () => {
     }) as Parameters<typeof summarize>[0][number];
 
   it("is size × allowed slippage, capped at the suggestion, from readable limits only", () => {
-    const s = summarize([leg("a", 200, 0, 500), leg("b", 100, 20, 500), leg("c", 1000, null, null)]);
+    const five = ["d", "e", "f", "g"].map((t) => leg(t, 10, 0, 500));
+    const s = summarize([leg("a", 200, 0, 500), leg("b", 100, 20, 500), ...five, leg("c", 1000, null, null)]);
     // p90 used = 20 bps → suggested 50 bps
     expect(s.slippage.suggestedBps).toBe(50);
-    expect(s.exposure.swaps).toBe(2);
-    expect(s.exposure.atLimitUsd).toBeCloseTo(200 * 0.05 + 100 * 0.05, 9);
-    expect(s.exposure.atSuggestedUsd).toBeCloseTo(200 * 0.005 + 100 * 0.005, 9);
-    expect(s.exposure).toMatchObject({ measured: 2, wouldFill: 2 });
+    expect(s.slippage.measured).toBe(6);
+    expect(s.exposure.swaps).toBe(6);
+    expect(s.exposure.atLimitUsd).toBeCloseTo(240 * 0.05 + 100 * 0.05, 9);
+    expect(s.exposure.atSuggestedUsd).toBeCloseTo(240 * 0.005 + 100 * 0.005, 9);
+    expect(s.exposure).toMatchObject({ measured: 6, wouldFill: 6 });
   });
 
   it("never raises a limit that was already tighter than the suggestion", () => {
-    const s = summarize([leg("a", 100, 10, 30), leg("b", 100, 0, 500)]);
+    const more = ["c", "d", "e", "f"].map((t) => leg(t, 0, 0, 500));
+    const s = summarize([leg("a", 100, 10, 30), leg("b", 100, 0, 500), ...more]);
     expect(s.slippage.suggestedBps).toBe(50);
     expect(s.exposure.atSuggestedUsd).toBeCloseTo(100 * 0.003 + 100 * 0.005, 9);
+  });
+
+  it("suggests no setting from fewer than 5 measured fills", () => {
+    const s = summarize([leg("a", 100, 10, 500), leg("b", 100, 0, 500), leg("c", 100, 0, 500), leg("d", 100, 5, 500)]);
+    expect(s.slippage.measured).toBe(4);
+    expect(s.slippage.p90UsedBps).not.toBeNull();
+    expect(s.slippage.suggestedBps).toBeNull();
   });
 });

@@ -2,6 +2,7 @@
 
 import type { WalletAnalysis } from "./analyze";
 import type { Cause, TradeAutopsy } from "./engine/autopsy";
+import { HIGH_IMPACT_PCT } from "./engine/thresholds";
 import type { RouterSource } from "./engine/routers";
 import type { Authority, RiskWarning } from "./engine/risk";
 
@@ -21,6 +22,8 @@ export type Row = {
   costUsd: number | null;
   costPct: number | null;
   allowedBps: number | null;
+  /** slippage the fill used against the router's quote, when measured */
+  usedBps: number | null;
   limitSource: RouterSource | "pumpswap" | null;
   sandwiched: boolean;
   sandwich: { estLossUsd: number; botGainUsd: number; victims: number; frontTx: string; backTx: string } | null;
@@ -38,6 +41,16 @@ export const UNPRICED_TEXT: Record<NonNullable<Row["unpriced"]>, string> = {
 
 const WORST: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
 
+/**
+ * A route's legs can each stay under the price-move line while the whole swap crosses it, so the
+ * row's flag is checked against the row's own cost too (a "calm" row 3.9% worse read as a contradiction).
+ */
+function rowCause(worstLeg: Cause, costUsd: number | null, volumeUsd: number): Cause {
+  const rowPct = costUsd !== null && volumeUsd > 0 ? (costUsd / volumeUsd) * 100 : null;
+  if ((worstLeg === "CLEAN" || worstLeg === "LOOSE_SLIPPAGE") && rowPct !== null && rowPct >= HIGH_IMPACT_PCT) return "HIGH_IMPACT";
+  return worstLeg;
+}
+
 /** One row per transaction, legs of a multi-hop swap merged. */
 export function rowsByTx(trades: TradeAutopsy[]): Row[] {
   const groups = new Map<string, TradeAutopsy[]>();
@@ -46,8 +59,13 @@ export function rowsByTx(trades: TradeAutopsy[]): Row[] {
   for (const legs of groups.values()) {
     const outs = new Set(legs.map((l) => l.toToken));
     const ins = new Set(legs.map((l) => l.fromToken));
-    const input = legs.find((l) => !outs.has(l.fromToken))?.fromToken ?? legs[0].fromToken;
-    const output = legs.find((l) => !ins.has(l.toToken))?.toToken ?? legs[legs.length - 1].toToken;
+    // Where the route starts and ends: a token no other leg produces / spends. When CoinGecko is
+    // missing a hop (a pool it doesn't index), there are several of each; SOL and stablecoins are
+    // then the hop in the middle, so the other token is the real start or end (real tx 48wvsMSX:
+    // CLAUDIA→SOL and USDC→OUSD, missing SOL→USDC, is a CLAUDIA→OUSD swap).
+    const pick = (cands: string[], fallback: string) => cands.find((m) => !QUOTE_LIKE.has(m)) ?? cands[0] ?? fallback;
+    const input = pick([...new Set(legs.map((l) => l.fromToken).filter((m) => !outs.has(m)))], legs[0].fromToken);
+    const output = pick([...new Set(legs.map((l) => l.toToken).filter((m) => !ins.has(m)))], legs[legs.length - 1].toToken);
     const priced = legs.filter((l) => l.marketCostUsd !== null);
     const volumeUsd = Math.max(...legs.map((l) => l.volumeUsd));
     const costUsd = priced.length ? priced.reduce((a, l) => a + (l.marketCostUsd ?? 0), 0) : null;
@@ -68,10 +86,11 @@ export function rowsByTx(trades: TradeAutopsy[]): Row[] {
       costUsd: shownCost,
       costPct: shownCost !== null && volumeUsd > 0 ? (shownCost / volumeUsd) * 100 : null,
       allowedBps: primary.limit?.allowedBps ?? null,
+      usedBps: primary.limit ? primary.usedSlippageBps : null,
       limitSource: primary.limit?.source ?? null,
       sandwiched: legs.some((l) => l.cause === "SANDWICHED"),
       sandwich,
-      cause: legs.map((l) => l.cause).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0],
+      cause: rowCause(legs.map((l) => l.cause).sort((a, b) => WORST.indexOf(a) - WORST.indexOf(b))[0], shownCost, volumeUsd),
       unpriced: shownCost !== null ? null : primary.reference ? (primary.reference.quality === "ok" ? null : primary.reference.quality) : "no-trades",
     });
   }
@@ -114,8 +133,22 @@ export function ago(iso: string, now = Date.now()) {
   return `${Math.round(s / 86400)} d ago`;
 }
 
+/**
+ * Token labels for a report. Two different tokens can share a symbol (copies of a trending
+ * memecoin); those get the start of their address, so "Clavicular with Clavicular" can't happen.
+ */
+export function symbols(tokens: WalletAnalysis["tokens"]) {
+  const count = new Map<string, number>();
+  for (const t of Object.values(tokens)) count.set(t.symbol.toLowerCase(), (count.get(t.symbol.toLowerCase()) ?? 0) + 1);
+  return (m: string) => {
+    const t = tokens[m];
+    if (!t) return `${m.slice(0, 4)}…`;
+    return (count.get(t.symbol.toLowerCase()) ?? 0) > 1 ? `${t.symbol} (${m.slice(0, 4)}…)` : t.symbol;
+  };
+}
+
 export function describe(row: Row, tokens: WalletAnalysis["tokens"]) {
-  const sym = (m: string) => tokens[m]?.symbol ?? `${m.slice(0, 4)}…`;
+  const sym = symbols(tokens);
   if (QUOTE_LIKE.has(row.outputMint) && !QUOTE_LIKE.has(row.inputMint)) {
     return { verb: "Sold", main: sym(row.inputMint), rest: `for ${sym(row.outputMint)}` };
   }

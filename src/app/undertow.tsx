@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
+import { MIN_MEASURED } from "@/lib/engine/thresholds";
 
 const EXAMPLE_WALLET = "Av3xWHJ5EsoLZag6pr7LKbrGgLRTaykXomDD5kBhL9YQ";
 
@@ -120,56 +121,83 @@ const tradeCount = (n: number) => (n >= TRADE_FETCH_CAP ? `${TRADE_FETCH_CAP.toL
 
 const WIDE_OPEN_BPS = 1000; // 10%, the engine's "loose slippage" line
 
+// Fast tokens move between the quote and the swap landing, so some wallets genuinely need a wide setting.
+const FAST_MARKET_BPS = 500;
+
 function Fix({ data }: { data: WalletAnalysis }) {
   const { typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggest } = data.summary.slippage;
+  // undefined on reports cached before the count existed: fall back to whether a setting was suggested
+  const measured = data.summary.slippage.measured;
+  const enough = measured === undefined ? suggest !== null : measured >= MIN_MEASURED;
   const ex = data.summary.exposure; // missing on older cached reports
-  if (allowed !== null && suggest !== null && used !== null && allowed > suggest * 1.5) {
+  const neededLine =
+    used === null || !enough ? null : used === 0 ? (
+      <>None of your {measured ?? ""} measured fills used any of it: they came in at or better than the quote.</>
+    ) : (
+      <>9 in 10 of your {measured ?? ""} measured fills needed <b>{bpsToPct(used)}</b> or less.</>
+    );
+  const note = <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>;
+
+  if (allowed !== null && suggest !== null && used !== null && enough && allowed > suggest * 1.5) {
     return (
       <section className="fix" aria-labelledby="fix-h">
         <h2 id="fix-h">Set your slippage to {bpsToPct(suggest)}</h2>
         <p>
-          You usually allow <b>{bpsToPct(allowed)}</b>.{" "}
-          {used === 0 ? <>Your fills came in at or better than the quote, so none of it was used.</> : <>Your fills never needed more than <b>{bpsToPct(used)}</b>.</>}
+          You usually allow <b>{bpsToPct(allowed)}</b>. {neededLine}
         </p>
-        {ex && ex.swaps > 0 && ex.atSuggestedUsd !== null ? (
+        {used >= FAST_MARKET_BPS && (
+          <p>
+            Fills that needed this much were in fast-moving tokens: the price moved between your app&apos;s quote and the swap landing. Going much tighter
+            would make those swaps fail rather than fill cheaper.
+          </p>
+        )}
+        {ex && ex.swaps > 0 && ex.atSuggestedUsd !== null && (
           <p>
             Those limits left <b>{usd(ex.atLimitUsd)}</b> of {ex.swaps === 1 ? "this swap" : `these ${ex.swaps} swaps`} open to bots: the most one could
             have taken before your swap failed. At {bpsToPct(suggest)} that drops to <b>{usd(ex.atSuggestedUsd)}</b>
             {ex.measured > 0 ? `, and ${ex.wouldFill} of the ${ex.measured} we could measure would still have filled` : ""}.
           </p>
-        ) : (
-          <p>
-            A {bpsToPct(suggest)} limit would have filled at least 9 in 10 of these swaps, and leaves bots less room to take the difference.
-          </p>
         )}
-        <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
+        {note}
       </section>
     );
   }
   if (allowed !== null && allowed >= WIDE_OPEN_BPS) {
-    // Never call a wide limit "right", even when a few fills used most of it: those fills were in
-    // thin pools, and the limit still lets a bot take that much of every swap.
+    // Never call a wide limit "right", even when a few fills used most of it: the limit still lets
+    // a bot take that much of every swap.
     return (
       <section className="fix" aria-labelledby="fix-h">
         <h2 id="fix-h">Your slippage limit is wide open</h2>
         <p>
-          You usually allow <b>{bpsToPct(allowed)}</b>. A bot can take up to that much of a swap before it fails. Most swaps need less than 2%; set it as tight as the tokens you trade allow.
+          You usually allow <b>{bpsToPct(allowed)}</b>. A bot can take up to that much of a swap before it fails. {neededLine ?? <>Most swaps need less than 2%; set it as tight as the tokens you trade allow.</>}
         </p>
         {ex && ex.swaps > 0 ? (
           <p>
             Those limits left <b>{usd(ex.atLimitUsd)}</b> of {ex.swaps === 1 ? "this swap" : `these ${ex.swaps} swaps`} open to bots: the most one could have taken before your swap failed.
           </p>
         ) : null}
-        <p className="note">That&apos;s room a bot could use, not money you lost. Too tight a limit makes swaps fail when the price moves.</p>
+        {note}
       </section>
     );
   }
-  if (allowed !== null) {
+  if (allowed !== null && enough) {
     return (
       <section className="fix calm" aria-labelledby="fix-h">
         <h2 id="fix-h">Your slippage setting looks right</h2>
         <p>
-          You usually allow <b>{bpsToPct(allowed)}</b>{used === null ? null : used === 0 ? <>, and your fills didn&apos;t need any of it</> : <>, and your fills needed up to <b>{bpsToPct(used)}</b></>}. Keep it there.
+          You usually allow <b>{bpsToPct(allowed)}</b>. {neededLine} Keep it there.
+        </p>
+      </section>
+    );
+  }
+  if (allowed !== null) {
+    // A readable limit without enough measured fills is not evidence the setting is right.
+    return (
+      <section className="fix unknown" aria-labelledby="fix-h">
+        <h2 id="fix-h">You usually allow {bpsToPct(allowed)} slippage</h2>
+        <p>
+          Only {measured === undefined ? "a few" : measured} of these swaps could be checked against the quote, too few to say whether that&apos;s the right setting.
+          Most swaps need less than 2%.
         </p>
       </section>
     );
@@ -178,7 +206,8 @@ function Fix({ data }: { data: WalletAnalysis }) {
     <section className="fix unknown" aria-labelledby="fix-h">
       <h2 id="fix-h">Your trading app sets your slippage</h2>
       <p>
-        These swaps went through apps that keep the slippage setting off-chain, so it can&apos;t be read here. Check it in your app: most swaps need less than 2%.
+        Undertow reads the limit from Jupiter, OKX, DFlow and PumpSwap swaps. These went through other routes, so it isn&apos;t visible here. Check it in
+        your app: most swaps need less than 2%.
       </p>
     </section>
   );
@@ -219,10 +248,14 @@ function TradeRow({ row, tokens, risk }: { row: Row; tokens: WalletAnalysis["tok
         ) : (
           <>
             <span className={row.costPct > 0 ? "worse" : "better"}>
-              {pct(row.costPct)} {row.costPct > 0 ? "worse" : "better"}
+              {pct(row.costPct)} {row.costPct > 0 ? "worse" : "better"} than market
             </span>
             <small>
-              {row.allowedBps !== null ? `${bpsToPct(row.allowedBps)} allowed` : "limit set in app"}
+              {row.allowedBps === null
+                ? "limit set in app"
+                : row.usedBps !== null
+                  ? `used ${bpsToPct(row.usedBps)} of ${bpsToPct(row.allowedBps)} allowed`
+                  : `${bpsToPct(row.allowedBps)} slippage allowed`}
             </small>
           </>
         )}
@@ -250,14 +283,27 @@ function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
   const flagged = list.filter((r) => r.warnings.length).length;
   // CoinGecko reports "unknown" for most Solana tokens; a column of "Unknown" says nothing.
   const showHoneypot = list.some((r) => r.honeypot !== "unknown");
-  const sym = (m: string) => data.tokens[m]?.symbol ?? `${m.slice(0, 4)}…`;
+  const sym = symbols(data.tokens);
+  // Concentration is context (pools and exchanges count as holders), but a table full of 96% next
+  // to "no flags" reads as a contradiction, so it's named.
+  const concentrated = list.filter((r) => r.top10Pct !== null && r.top10Pct >= 90);
   const auth = (a: keyof typeof AUTHORITY_TEXT) => <span className={a === "active" ? "bad" : a === "revoked" ? "ok" : ""}>{AUTHORITY_TEXT[a]}</span>;
   return (
     <section className="risks" aria-labelledby="risk-h">
       <h2 id="risk-h">
-        {flagged ? `${flagged} of ${list.length} tokens you traded carry a risk flag` : `No risk flags on the ${list.length === 1 ? "token" : `${list.length} tokens`} you traded`}
+        {flagged
+          ? `${flagged} of ${list.length} tokens you traded carry a risk flag`
+          : `No mint, freeze or honeypot flags on the ${list.length === 1 ? "token" : `${list.length} tokens`} you traded`}
       </h2>
-      <p className="note">From CoinGecko&apos;s token data. Holder share counts pools and exchanges too, so it&apos;s context, not a warning.</p>
+      <p className="note">
+        From CoinGecko&apos;s token data.{" "}
+        {concentrated.length > 0 && (
+          <>
+            In {concentrated.map((r) => sym(r.mint)).join(", ")}, the top 10 holders own 90% or more.{" "}
+          </>
+        )}
+        Holder share counts pools and exchanges too, so it&apos;s context, not a warning.
+      </p>
       <div className={`risk-table${showHoneypot ? " with-honeypot" : ""}`} role="table" aria-label="Token risk">
         <div role="row" className="head">
           <span role="columnheader">Token</span>
@@ -417,6 +463,7 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
           </Link>
           <nav>
             <a href="#how">How it works</a>
+            <a href="https://github.com/0xBaqi/undertow" target="_blank" rel="noreferrer">GitHub</a>
           </nav>
         </header>
 
@@ -482,8 +529,8 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
           <div>
             <h3>The slippage you allowed</h3>
             <p>
-              For swaps through Jupiter and PumpSwap, the limit you set is written into the transaction. Undertow reads it and compares it with what your
-              fills actually needed.
+              Trading apps send swaps through a router that enforces your limit. For Jupiter, OKX, DFlow and PumpSwap, Undertow reads that limit from the
+              transaction and compares it with what your fills actually needed.
             </p>
           </div>
           <div>
@@ -504,7 +551,7 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
             <h3>What it can&apos;t see</h3>
             <p>
               Sandwiches spread across several blocks aren&apos;t detected. When the price was moving too fast to say what the market was, a swap is left
-              out of the total instead of guessed. Apps that keep your slippage setting off-chain can&apos;t be read.
+              out of the total instead of guessed. Routes through routers it doesn&apos;t decode show &ldquo;limit set in app&rdquo;.
             </p>
           </div>
           <div>
@@ -518,7 +565,8 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
 
         <p className="colophon">
           Market data from the <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko API</a>. Transactions from Solana.
-          Undertow reads public data only and never asks you to connect a wallet.
+          Undertow reads public data only and never asks you to connect a wallet.{" "}
+          <a href="https://github.com/0xBaqi/undertow" target="_blank" rel="noreferrer">Source on GitHub</a>.
         </p>
       </main>
     </>

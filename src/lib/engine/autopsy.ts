@@ -4,6 +4,7 @@
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
 import { findRouterQuote, type RouterQuote, type RouterSource } from "./routers";
+import { HIGH_IMPACT_PCT, MIN_MEASURED } from "./thresholds";
 import { findPumpSwap, limitPrice, mintDecimals } from "./pumpswap";
 import { costVsMarket, marketReference, quoteUsd, type MarketReference } from "./market";
 import { detectSandwich, type Sandwich } from "./sandwich";
@@ -107,7 +108,6 @@ export function toRaw(amount: string, decimals: number): bigint {
 }
 
 const LOOSE_SLIPPAGE_BPS = 1000; // 10%: allowed, whether or not it was used
-const HIGH_IMPACT_PCT = 3;
 const PLAUSIBLE_LIMIT_BPS = 5000; // above 50% we assume the router, not the user, set it
 const MAX_ABOVE_QUOTE = 0.05; // fills rarely beat Jupiter's quote by more than a few percent
 
@@ -257,10 +257,13 @@ export type WalletSummary = {
     typicalAllowedBps: number | null;
     /** 90th percentile of slippage actually used, on clean fills whose limit is readable */
     p90UsedBps: number | null;
-    /** a setting that would have filled ~90% of clean trades */
+    /** a setting that would have filled ~90% of clean trades; null with fewer than MIN_MEASURED fills */
     suggestedBps: number | null;
+    /** how many fills with a readable limit had their used slippage measured */
+    measured: number;
   };
 };
+
 
 const pct = (xs: number[], p: number) => {
   if (!xs.length) return null;
@@ -317,7 +320,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
   const typicalAllowedBps = pct(allowed, 0.5);
-  const raw = p90 === null ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
+  const raw = p90 === null || usedClean.length < MIN_MEASURED ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
   // Only a setting tighter than what the user already allows is advice.
   const suggested = raw !== null && (typicalAllowedBps === null || raw < typicalAllowedBps) ? raw : null;
 
@@ -348,6 +351,6 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
     causes,
     exposure: { swaps: limited.length, atLimitUsd, atSuggestedUsd: suggested === null ? null : atSuggestedUsd, measured, wouldFill },
-    slippage: { typicalAllowedBps, p90UsedBps: p90, suggestedBps: suggested },
+    slippage: { typicalAllowedBps, p90UsedBps: p90, suggestedBps: suggested, measured: usedClean.length },
   };
 }

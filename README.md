@@ -6,7 +6,7 @@ Paste a Solana wallet. Undertow takes its latest 20 swaps from the last 7 days a
 
 **Live: [undertow.baronal.xyz](https://undertow.baronal.xyz)** (press "Try an example wallet" if you don't have one handy)
 
-Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track.
+Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track. Built from scratch during the event: the first commit is on 1 Dec 2026 and the full history is public.
 
 ![Undertow report: net cost vs the market, cost breakdown, and the suggested slippage setting](docs/screenshots/report.png)
 
@@ -14,7 +14,7 @@ Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-ta
 
 **1. One number, with what's behind it.** The net cost of the latest swaps compared with the market, the real date range, and how many swaps could be priced. Better-than-market fills are netted against worse ones, so a wallet can come out ahead.
 
-**2. The setting that would have helped.** Where the slippage limit can be read on-chain (Jupiter and PumpSwap), Undertow compares what the wallet allowed with what its fills actually needed. It works out how much those limits left open to bots, and how much a tighter setting would have left. This is labelled as room a bot could use, never as money lost: a tighter limit saves nothing on a clean fill.
+**2. The setting that would have helped.** Trading apps send swaps through a router that enforces the user's limit. Undertow reads that limit for Jupiter, OKX's DEX router, DFlow and PumpSwap, which covers most trading-app swaps, and compares what the wallet allowed with what its fills actually needed. It works out how much those limits left open to bots, and how much a tighter setting would have left. This is labelled as room a bot could use, never as money lost: a tighter limit saves nothing on a clean fill. No setting is suggested from fewer than 5 measured fills.
 
 **3. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, the limit it was sent with, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
 
@@ -48,7 +48,7 @@ For each swap:
 | The wallet's swaps (pool, slot, amounts, USD prices) | CoinGecko — Trades by Wallet Address |
 | Market price just before the swap (median of earlier trades in the same pool) | CoinGecko — Trades within Time Range by Pool Address |
 | Sandwich check: the same wallet trading right before and right after you in the same slot | CoinGecko pool trades + block order from Solana RPC |
-| Quote and the slippage you allowed | Decoded from the Jupiter v6 instruction (route and route_v2 layouts) or the PumpSwap limit price |
+| Quote and the slippage you allowed | Decoded from the outermost router instruction: Jupiter v6, OKX DEX Router or DFlow, using each program's on-chain Anchor IDL; or the PumpSwap limit price |
 | Network fee, Jito tips | Solana RPC transaction metadata |
 | Token names and risk (mint/freeze authority, honeypot, trust score, holders) | CoinGecko — Tokens Multi, Token Info |
 
@@ -58,7 +58,8 @@ Engine rules that keep the numbers honest:
 
 - **The trader is CoinGecko's `tx_from_address`**, not whoever paid the fee. Fees and tips count only when the trader paid them (gasless apps and relayers often pay instead).
 - **A swap is priced only against a trustworthy reference:** at least 3 earlier trades, the oldest within 60 s, all within 6% of each other. The rule looks only at the reference, never at the result, so it can't push totals either way. Swaps that fail the rule count only their fees, and the page says how many could be priced.
-- **"Slippage used" is Jupiter's quote vs the recorded output.** A value above the allowed limit means the output went somewhere it can't be attributed to, so it's never shown. Multi-hop legs that don't add up to a single route are skipped.
+- **"Slippage used" is the router's quote vs the recorded output.** A value above the allowed limit means the output went somewhere it can't be attributed to, so it's never shown. A split route that rejoins counts every branch; legs that end in different tokens are skipped.
+- **The user's limit is the outermost router's.** DFlow and others can call Jupiter internally with a limit they chose; that inner limit isn't the user's. A transaction with two router swaps side by side reads no limit, because the CoinGecko trade could belong to either.
 - **Advice compares like with like:** "needed" and "allowed" come from the same swaps (the ones with a readable limit). A suggested setting is only shown when it's tighter than the current one. A limit of 10% or more is never called "right".
 - **Multi-hop swaps count once:** legs are grouped per transaction, so fees, volume and settings aren't double-counted.
 
@@ -72,12 +73,17 @@ The track asks whether the numbers are right, so Undertow is audited against sou
 | Market reference inside CoinGecko's own minute candles (±3%) | 75 / 75 |
 | Fill price inside the same candles | 77 / 77 |
 | Slippage used ≤ slippage allowed on Jupiter swaps | 0 violations |
+| OKX and DFlow limits: our byte offsets vs a full decode with each program's on-chain IDL (28 real transactions, 7 instruction variants) | exact match, in the test suite |
+| OKX and DFlow swaps: amount received ≥ decoded minimum (48 successful swaps) | 0 violations |
+| Slippage used vs the wallet's on-chain balance change (9 router swaps from 3 wallets) | 9 / 9 match |
 
 Bugs found this way and fixed, each regression-tested with the real transaction:
 
 - Gasless swaps: a relayer paid the fee, but the fee was charged to the trader.
 - Swap-and-send flows: slippage was measured on the trader's balance instead of the swap output.
 - Multi-hop routes whose CoinGecko legs end in two different tokens: these produced a fake "fills needed 97%", which led to telling a 100%-slippage wallet that its setting was fine.
+- Split routes that rejoin into the same token: only the first branch's output was counted, so a 0.7% fill read as 34% slippage used.
+- DFlow routes that call Jupiter internally: the inner Jupiter limit, set by DFlow, was reported as the user's setting.
 
 Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
 
@@ -86,7 +92,7 @@ Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]
 - Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
 - Trades earlier in the same slot aren't in the reference, so a big trade just ahead of you in the same block can make a fill look better or worse than it was.
 - In fast memecoins a good share of swaps go unpriced (the price moved too much in the minute before). The page states how many.
-- Slippage limits are readable only on Jupiter and PumpSwap swaps. Apps that keep the setting off-chain show "limit set in app".
+- Slippage limits are read for Jupiter, OKX, DFlow and PumpSwap. Routers that don't publish their instruction layout (some trading apps' own programs) show "limit set in app" rather than a guess.
 - The report covers the latest 20 swaps from the last 7 days, which keeps each check around 15 s within the 60 s function limit. The verdict shows the real date range.
 - Token risk shows CoinGecko's data as reported. Holder concentration counts pools and exchanges as holders, so it's shown as context, not as a warning.
 
@@ -99,7 +105,7 @@ git clone https://github.com/0xBaqi/undertow.git
 cd undertow
 npm install
 cp .env.example .env.local     # then fill in the keys below
-npm test                       # 51 engine tests on real recorded Solana data, no keys needed
+npm test                       # 63 tests on real recorded Solana data, no keys needed
 npm run dev                    # http://localhost:3000
 ```
 
@@ -132,6 +138,7 @@ The analysis is also available as JSON: `GET /api/analyze?wallet=<address>`. Res
 src/lib/sources/coingecko.ts   wallet trades, pool trades, token info, tokens/multi, OHLCV
 src/lib/sources/solana.ts      RPC (getTransaction, block order)
 src/lib/engine/jupiter.ts      Jupiter v6 instruction decoding (route / route_v2)
+src/lib/engine/routers.ts      the user's limit from the outermost router: Jupiter, OKX DEX Router, DFlow
 src/lib/engine/pumpswap.ts     PumpSwap limit price (buy / sell / buy_exact_quote_in, v2)
 src/lib/engine/market.ts       market reference and its quality gate
 src/lib/engine/sandwich.ts     single-slot sandwich detection and victim loss
