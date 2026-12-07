@@ -3,7 +3,7 @@
 
 const RPC = process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com";
 
-export type RpcInstruction = { programIdIndex: number; accounts: number[]; data: string };
+export type RpcInstruction = { programIdIndex: number; accounts: number[]; data: string; stackHeight?: number | null };
 
 export type RpcTransaction = {
   slot: number;

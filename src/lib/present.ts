@@ -2,6 +2,7 @@
 
 import type { WalletAnalysis } from "./analyze";
 import type { Cause, TradeAutopsy } from "./engine/autopsy";
+import type { RouterSource } from "./engine/routers";
 import type { Authority, RiskWarning } from "./engine/risk";
 
 export const QUOTE_LIKE = new Set([
@@ -20,7 +21,7 @@ export type Row = {
   costUsd: number | null;
   costPct: number | null;
   allowedBps: number | null;
-  limitSource: "jupiter" | "pumpswap" | null;
+  limitSource: RouterSource | "pumpswap" | null;
   sandwiched: boolean;
   sandwich: { estLossUsd: number; botGainUsd: number; victims: number; frontTx: string; backTx: string } | null;
   cause: Cause;

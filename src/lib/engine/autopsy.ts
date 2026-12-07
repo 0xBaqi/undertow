@@ -3,7 +3,7 @@
 
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
-import { findJupiterSwap, type JupiterSwap } from "./jupiter";
+import { findRouterQuote, type RouterQuote, type RouterSource } from "./routers";
 import { findPumpSwap, limitPrice, mintDecimals } from "./pumpswap";
 import { costVsMarket, marketReference, quoteUsd, type MarketReference } from "./market";
 import { detectSandwich, type Sandwich } from "./sandwich";
@@ -28,17 +28,18 @@ export type TradeAutopsy = {
   marketCostPct: number | null;
   reference: MarketReference | null;
   /** From the Jupiter instruction, when the swap went through Jupiter. */
-  jupiter: JupiterSwap | null;
+  /** the router's quote and limit (Jupiter, OKX or DFlow), when the swap went through one we can read */
+  quote: RouterQuote | null;
   /** Received less than quoted (exact-in), in USD. Negative = got more than quoted. */
   executionShortfallUsd: number | null;
   /** Slippage the fill actually used, in bps of the quote. */
   usedSlippageBps: number | null;
   /**
    * The slippage the user allowed, when it can be read on-chain.
-   * jupiter: relative to Jupiter's quote. pumpswap: worst accepted price vs the market reference.
+   * jupiter/okx/dflow: relative to the router's quote. pumpswap: worst accepted price vs the market reference.
    * null: the limit lives in the trading app/router and isn't visible.
    */
-  limit: { source: "jupiter" | "pumpswap"; allowedBps: number } | null;
+  limit: { source: RouterSource | "pumpswap"; allowedBps: number } | null;
   networkFeeUsd: number;
   tipUsd: number;
   /** false when a relayer or app paid the network fee for the trader */
@@ -123,25 +124,25 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     marketCostPct = volumeUsd > 0 ? (marketCostUsd / volumeUsd) * 100 : null;
   }
 
-  const jupiter = tx ? findJupiterSwap(tx) : null;
+  const quote = tx ? findRouterQuote(tx) : null;
   let executionShortfallUsd: number | null = null;
   let usedSlippageBps: number | null = null;
   // The trader is CoinGecko's tx_from_address, not necessarily the fee payer: gasless apps and
   // relayers sign first and pay the fee on the trader's behalf.
   const trader = a.tx_from_address;
-  if (primary && !leg?.ambiguous && tx && jupiter && !jupiter.exactOut && jupiter.quotedAmount > 0n) {
+  if (primary && !leg?.ambiguous && tx && quote && !quote.exactOut && quote.quotedAmount > 0n) {
     // What the swap produced, as recorded by CoinGecko. Balance changes can't be used: apps may
     // forward the output (swap-and-send) or take a fee from it after the swap.
     const decimals = mintDecimals(tx, outputMint);
     const received = decimals === null ? 0n : toRaw(outputAmount, decimals);
     if (received > 0n) {
-      const shortfallRaw = jupiter.quotedAmount - received;
-      const frac = Number(shortfallRaw) / Number(jupiter.quotedAmount);
+      const shortfallRaw = quote.quotedAmount - received;
+      const frac = Number(shortfallRaw) / Number(quote.quotedAmount);
       const used = Math.max(0, Math.round(frac * 10_000));
-      // Jupiter rejects fills worse than the allowed slippage, so a larger "used" figure means the
+      // The router rejects fills worse than the allowed slippage, so a larger "used" figure means the
       // output went somewhere we can't attribute (e.g. forwarded on). Don't show a wrong number.
       // The same goes the other way: a fill far above the quote means we matched the wrong output.
-      if (used <= jupiter.slippageBps + 5 && frac >= -MAX_ABOVE_QUOTE) {
+      if (used <= quote.slippageBps + 5 && frac >= -MAX_ABOVE_QUOTE) {
         usedSlippageBps = used;
         // Value the shortfall at this leg's USD size (all legs of a route carry ~the same value).
         executionShortfallUsd = frac * volumeUsd;
@@ -150,8 +151,8 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   }
 
   let limit: TradeAutopsy["limit"] = null;
-  if (jupiter) {
-    limit = { source: "jupiter", allowedBps: jupiter.slippageBps };
+  if (quote) {
+    limit = { source: quote.source, allowedBps: quote.slippageBps };
   } else if (tx) {
     const pump = findPumpSwap(tx);
     if (pump) {
@@ -197,7 +198,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     marketCostUsd,
     marketCostPct,
     reference,
-    jupiter,
+    quote,
     executionShortfallUsd,
     usedSlippageBps,
     limit,

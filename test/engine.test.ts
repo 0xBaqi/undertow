@@ -138,7 +138,7 @@ describe("full autopsy on real swaps", () => {
       expect(r.marketCostUsd).not.toBeNull();
       expect(r.networkFeeUsd).toBeGreaterThan(0);
       expect(r.usedSlippageBps).not.toBeNull();
-      expect(r.usedSlippageBps!).toBeLessThanOrEqual(r.jupiter!.slippageBps);
+      expect(r.usedSlippageBps!).toBeLessThanOrEqual(r.quote!.slippageBps);
     }
     expect(results[0].cause).toBe("LOOSE_SLIPPAGE"); // 15% allowed
     const sum = summarize(results);
@@ -146,7 +146,7 @@ describe("full autopsy on real swaps", () => {
     expect(sum.slippage.suggestedBps).toBeGreaterThanOrEqual(50);
     console.table(results.map((r) => ({
       tx: r.tx.slice(0, 8), usd: r.volumeUsd.toFixed(2), costUsd: r.marketCostUsd?.toFixed(4),
-      costPct: r.marketCostPct?.toFixed(2), allowedBps: r.jupiter?.slippageBps, usedBps: r.usedSlippageBps,
+      costPct: r.marketCostPct?.toFixed(2), allowedBps: r.quote?.slippageBps, usedBps: r.usedSlippageBps,
       feeUsd: r.networkFeeUsd.toFixed(4), tipUsd: r.tipUsd.toFixed(4), cause: r.cause,
     })));
     console.log(sum);
@@ -242,7 +242,7 @@ describe("gasless swaps (real: a relayer paid the fee and signed first)", () => 
     const r = autopsyTrade({ trade, poolTrades: [], tx });
     expect(txCosts(tx).signer).not.toBe(trade.attributes.tx_from_address);
     expect(r.usedSlippageBps).not.toBeNull();
-    expect(r.usedSlippageBps!).toBeLessThanOrEqual(r.jupiter!.slippageBps);
+    expect(r.usedSlippageBps!).toBeLessThanOrEqual(r.quote!.slippageBps);
   });
 
   it("doesn't charge the trader for a fee someone else paid", () => {
@@ -309,7 +309,7 @@ describe("market cost in the totals", () => {
   const leg = (tx: string, marketCostUsd: number | null, fee = 0.001) =>
     ({
       tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: 10,
-      marketCostUsd, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: null,
+      marketCostUsd, marketCostPct: null, reference: null, quote: null, executionShortfallUsd: null, usedSlippageBps: null,
       limit: null, networkFeeUsd: fee, tipUsd: 0, feePaidByTrader: true, sandwich: null, cause: "CLEAN",
     }) as Parameters<typeof summarize>[0][number];
 
@@ -361,7 +361,7 @@ describe("slippage advice", () => {
   const leg = (tx: string, used: number | null, allowed: number | null) =>
     ({
       tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: 10,
-      marketCostUsd: null, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: used,
+      marketCostUsd: null, marketCostPct: null, reference: null, quote: null, executionShortfallUsd: null, usedSlippageBps: used,
       limit: allowed === null ? null : { source: "jupiter", allowedBps: allowed }, networkFeeUsd: 0, tipUsd: 0,
       feePaidByTrader: true, sandwich: null, cause: "CLEAN",
     }) as Parameters<typeof summarize>[0][number];
@@ -378,7 +378,7 @@ describe("slippage exposure", () => {
   const leg = (tx: string, vol: number, used: number | null, allowed: number | null, cause: "CLEAN" | "SANDWICHED" = "CLEAN") =>
     ({
       tx, legIndex: 0, legCount: 1, slot: 1, time: "", kind: "buy", fromToken: "a", toToken: "b", volumeUsd: vol,
-      marketCostUsd: null, marketCostPct: null, reference: null, jupiter: null, executionShortfallUsd: null, usedSlippageBps: used,
+      marketCostUsd: null, marketCostPct: null, reference: null, quote: null, executionShortfallUsd: null, usedSlippageBps: used,
       limit: allowed === null ? null : { source: "jupiter", allowedBps: allowed }, networkFeeUsd: 0, tipUsd: 0,
       feePaidByTrader: true, sandwich: null, cause,
     }) as Parameters<typeof summarize>[0][number];
