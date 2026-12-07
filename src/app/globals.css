@@ -79,6 +79,7 @@ a { color: inherit; }
 }
 .brand svg { width: 28px; height: 28px; }
 
+.masthead nav { display: flex; gap: 1.5rem; }
 .masthead nav a {
   color: var(--kelp);
   text-decoration: none;

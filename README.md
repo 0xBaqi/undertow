@@ -8,23 +8,27 @@ Paste a Solana wallet. Undertow takes its latest 20 swaps from the last 7 days a
 
 Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track. Built from scratch during the event: the first commit is on 1 Dec 2026 and the full history is public.
 
-![Undertow report: net cost vs the market, cost breakdown, and the suggested slippage setting](docs/screenshots/report.png)
+![Undertow report: net cost vs the market and the wallet's three worst fills, each with why](docs/screenshots/report.png)
 
 ## What you get
 
 **1. One number, with what's behind it.** The net cost of the latest swaps compared with the market, the real date range, and how many swaps could be priced. Better-than-market fills are netted against worse ones, so a wallet can come out ahead.
 
-**2. The setting that would have helped.** Trading apps send swaps through a router that enforces the user's limit. Undertow reads that limit for Jupiter, OKX's DEX router, DFlow and PumpSwap, which covers most trading-app swaps, and compares what the wallet allowed with what its fills actually needed. It works out how much those limits left open to bots, and how much a tighter setting would have left. This is labelled as room a bot could use, never as money lost: a tighter limit saves nothing on a clean fill. No setting is suggested from fewer than 5 measured fills.
+**2. The worst fills, and why.** The three swaps that cost the most against the market, each with what the numbers say about it: how far the fill was from the pool's trades just before it, whether the price moved between the app's quote and the swap landing, whether the limit could have mattered, and how much a loose limit left open to bots. A limit is only discussed where it was read.
 
-**3. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, the limit it was sent with, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
+**3. The setting that would have helped.** Trading apps send swaps through a router that enforces the user's limit. Undertow reads that limit for Jupiter, OKX's DEX router, DFlow and PumpSwap, which covers most trading-app swaps, and compares what the wallet allowed with what its fills actually needed. It works out how much those limits left open to bots, and how much a tighter setting would have left. This is labelled as room a bot could use, never as money lost: a tighter limit saves nothing on a clean fill. No setting is suggested from fewer than 5 measured fills.
+
+![Slippage panel: the limit the wallet allowed, what its fills needed, and the room left to bots](docs/screenshots/slippage.png)
+
+**4. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, how much of its slippage limit it used, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
 
 ![Swap list with per-swap cost vs market and slippage limit](docs/screenshots/swaps-top.png)
 
-**4. Token risk.** Mint and freeze authority, trust score and holder concentration from CoinGecko, for every token the wallet traded.
+**5. Token risk.** Mint and freeze authority, trust score and holder concentration from CoinGecko, for every token the wallet traded.
 
 ![Token risk table](docs/screenshots/risks.png)
 
-**5. A share card that can't be faked.** Every report has its own link (`/r/<wallet>`). On X, the preview shows that wallet's own numbers. They're signed on the server, so the card loads instantly without re-running the analysis, and nobody can edit the numbers or attach them to another wallet.
+**6. A share card that can't be faked.** Every report has its own link (`/r/<wallet>`). On X, the preview shows that wallet's own numbers. They're signed on the server, so the card loads instantly without re-running the analysis, and nobody can edit the numbers or attach them to another wallet.
 
 | Typical wallet | Wallet with a 100% slippage limit |
 |---|---|
@@ -105,7 +109,7 @@ git clone https://github.com/0xBaqi/undertow.git
 cd undertow
 npm install
 cp .env.example .env.local     # then fill in the keys below
-npm test                       # 63 tests on real recorded Solana data, no keys needed
+npm test                       # 69 tests on real recorded Solana data, no keys needed
 npm run dev                    # http://localhost:3000
 ```
 
