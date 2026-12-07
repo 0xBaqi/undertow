@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, whyFill, worstFills, type Row } from "@/lib/present";
 import { MIN_MEASURED } from "@/lib/engine/thresholds";
 
 const EXAMPLE_WALLET = "FxBt9B1qwLAkakZNN3sutqv1pGerxEUTRohZ53q8Zgrj";
@@ -275,6 +275,37 @@ function TradeRow({ row, tokens, risk }: { row: Row; tokens: WalletAnalysis["tok
   );
 }
 
+function WorstFills({ rows, tokens }: { rows: Row[]; tokens: WalletAnalysis["tokens"] }) {
+  const worst = worstFills(rows);
+  if (!worst.length) return null;
+  return (
+    <section className="worst" aria-labelledby="worst-h">
+      <h2 id="worst-h">{worst.length === 1 ? "Your worst fill" : `Your ${worst.length} worst fills`}</h2>
+      <ol>
+        {worst.map((r) => {
+          const d = describe(r, tokens);
+          return (
+            <li key={r.tx} style={{ borderTopColor: FLAG[r.cause].color }}>
+              <p className="cost">
+                <b>{usd(r.costUsd!)}</b> {r.sandwich ? "lost to a bot, est." : <>worse than market{r.costPct !== null ? ` (${pct(r.costPct)})` : ""}</>}
+              </p>
+              <p className="what">
+                {d.verb} {d.main} {d.rest}, {usd(r.volumeUsd)}, {ago(r.time)}
+              </p>
+              {whyFill(r).map((line) => (
+                <p className="why" key={line}>{line}</p>
+              ))}
+              <a className="tx" href={`https://solscan.io/tx/${r.tx}`} target="_blank" rel="noreferrer">
+                View on Solscan<span className="sr-only"> (transaction {r.tx.slice(0, 8)})</span>
+              </a>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
   // Tokens in the order they appear in the swaps, riskiest first.
   const seen = [...new Set(rows.map(riskToken))].filter((m) => data.risk?.[m]);
@@ -382,6 +413,8 @@ function ReportView({ data }: { data: Report }) {
             : "."}
         </p>
       </div>
+
+      <WorstFills rows={rows} tokens={data.tokens} />
 
       <div className="reading">
         <Sounding data={data} />

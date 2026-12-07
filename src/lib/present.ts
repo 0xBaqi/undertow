@@ -175,3 +175,48 @@ export const RISK_TEXT: Record<RiskWarning, { short: string; long: string }> = {
 export const riskToken = (row: Row) => (QUOTE_LIKE.has(row.outputMint) ? row.inputMint : row.outputMint);
 
 export const AUTHORITY_TEXT: Record<Authority, string> = { revoked: "Revoked", active: "Active", unknown: "Not reported" };
+
+/** A slippage limit at or above this is "loose" (the engine's line, 10%). */
+const LOOSE_BPS = 1000;
+/** Used slippage at or above this means the price moved between the quote and the swap landing. */
+const MOVED_BPS = 100;
+
+/** The swaps that cost the most against the market, worst first. Unpriced swaps can't be ranked. */
+export function worstFills(rows: Row[], n = 3): Row[] {
+  return rows
+    .filter((r) => r.costUsd !== null && r.costUsd >= 0.01)
+    .sort((a, b) => b.costUsd! - a.costUsd!)
+    .slice(0, n);
+}
+
+/**
+ * Why a fill cost what it did, from the numbers alone. Each sentence states only what the data
+ * shows: the market gap is fee + price impact + whatever traded ahead in the same block, so it's
+ * never blamed on one of those alone, and the limit is only discussed where it was read.
+ */
+export function whyFill(row: Row): string[] {
+  const out: string[] = [];
+  const allowed = row.allowedBps, used = row.usedBps;
+  if (row.sandwich) {
+    out.push(
+      `A bot bought just before you and sold just after, in the same block. Your share of what it took is about ${usd(row.sandwich.estLossUsd)}.`,
+    );
+  } else if (used !== null && allowed !== null && used >= MOVED_BPS) {
+    out.push(`The price moved ${bpsToPct(used)} between your app's quote and the swap landing, and your ${bpsToPct(allowed)} limit let it through.`);
+  } else if (row.costPct !== null && row.costPct >= 3) {
+    out.push(
+      `You paid ${pct(row.costPct)} more than the pool's trades just before you: the pool's fee plus your own price impact, and anything that traded ahead of you in the same block.`,
+    );
+    if (used !== null && allowed !== null) {
+      out.push(`Your app's quote already expected it: the fill used ${bpsToPct(used)} of your ${bpsToPct(allowed)} limit, so a tighter limit wouldn't have changed it. Smaller orders move the price less.`);
+    } else {
+      out.push("Smaller orders move the price less.");
+    }
+  } else if (row.costPct !== null) {
+    out.push(`Close to the market: ${pct(row.costPct)} covers the pool's fee and your price impact.`);
+  }
+  if (allowed !== null && allowed >= LOOSE_BPS && !row.sandwich) {
+    out.push(`Your ${bpsToPct(allowed)} limit left up to ${usd((row.volumeUsd * allowed) / 10_000)} of this swap open to bots.`);
+  }
+  return out;
+}

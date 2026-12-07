@@ -289,6 +289,19 @@ a { color: inherit; }
 .fix.calm { border-left-color: var(--flag-green); }
 .fix.unknown { border-left-color: var(--silt); }
 
+/* Worst fills */
+.worst { margin: 3rem 0 0; }
+.worst h2 { margin: 0 0 1rem; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; }
+.worst ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; }
+.worst li { border-top: 3px solid var(--flag-red); padding-top: 0.9rem; display: flex; flex-direction: column; gap: 0.45rem; }
+.worst p { margin: 0; }
+.worst .cost { color: var(--kelp); }
+.worst .cost b { color: var(--foam); font-size: 1.5rem; font-weight: 600; letter-spacing: -0.015em; margin-right: 0.25rem; }
+.worst .what { color: var(--foam); font-size: 0.9375rem; }
+.worst .why { color: var(--kelp); font-size: 0.9375rem; }
+.worst .tx { color: var(--kelp); font-size: 0.875rem; margin-top: auto; padding-top: 0.25rem; }
+@media (max-width: 800px) { .worst ol { grid-template-columns: 1fr; gap: 1.5rem; } }
+
 /* Flags */
 .flags { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: 3.5rem 0 1rem; color: var(--kelp); }
 .flags span { display: inline-flex; align-items: center; gap: 0.5rem; }
