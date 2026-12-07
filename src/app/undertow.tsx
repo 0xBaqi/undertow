@@ -6,7 +6,7 @@ import type { WalletAnalysis } from "@/lib/analyze";
 import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, type Row } from "@/lib/present";
 import { MIN_MEASURED } from "@/lib/engine/thresholds";
 
-const EXAMPLE_WALLET = "Av3xWHJ5EsoLZag6pr7LKbrGgLRTaykXomDD5kBhL9YQ";
+const EXAMPLE_WALLET = "FxBt9B1qwLAkakZNN3sutqv1pGerxEUTRohZ53q8Zgrj";
 
 type State =
   | { kind: "idle" }
