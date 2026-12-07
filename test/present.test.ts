@@ -84,9 +84,9 @@ describe("worst fills", () => {
 
   it("real shape (FxBt9, $9,279 sell, 4.55% worse, used 0% of 3.45%): blames the gap, not the limit", () => {
     const why = whyFill(row({ volumeUsd: 9279, costUsd: 422, costPct: 4.55, allowedBps: 345, usedBps: 0, cause: "HIGH_IMPACT" }));
-    expect(why[0]).toContain("4.55% more than the pool's trades just before you");
+    expect(why[0]).toContain("Your fill was 4.55% worse than the pool's trades just before you");
     expect(why[1]).toContain("used 0% of your 3.45% limit");
-    expect(why[1]).toContain("wouldn't have changed it");
+    expect(why[1]).toContain("wouldn't have made it cheaper");
     expect(why.join(" ")).not.toContain("open to bots"); // 3.45% isn't loose
   });
 
@@ -94,6 +94,11 @@ describe("worst fills", () => {
     const why = whyFill(row({ volumeUsd: 98, costUsd: 0, costPct: -0.01, allowedBps: 4500, usedBps: 945, cause: "LOOSE_SLIPPAGE" }));
     expect(why[0]).toBe("The price moved 9.45% between your app's quote and the swap landing, and your 45% limit let it through.");
     expect(why[1]).toBe("Your 45% limit left up to $44.10 of this swap open to bots.");
+  });
+
+  it("a small gap is reported against the 3% line, without blaming any one cause", () => {
+    const why = whyFill(row({ costUsd: 6.26, costPct: 2.64 }));
+    expect(why).toEqual(["2.64% worse than the pool's trades just before you, under the 3% where Undertow flags a swap as moving the price."]);
   });
 
   it("never discusses a limit it couldn't read", () => {

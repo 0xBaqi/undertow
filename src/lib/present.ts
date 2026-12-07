@@ -10,6 +10,8 @@ export const QUOTE_LIKE = new Set([
   "So11111111111111111111111111111111111111112", // SOL
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh", // WBTC (Wormhole)
+  "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", // cbBTC
 ]);
 
 export type Row = {
@@ -203,17 +205,17 @@ export function whyFill(row: Row): string[] {
     );
   } else if (used !== null && allowed !== null && used >= MOVED_BPS) {
     out.push(`The price moved ${bpsToPct(used)} between your app's quote and the swap landing, and your ${bpsToPct(allowed)} limit let it through.`);
-  } else if (row.costPct !== null && row.costPct >= 3) {
+  } else if (row.costPct !== null && row.costPct >= HIGH_IMPACT_PCT) {
     out.push(
-      `You paid ${pct(row.costPct)} more than the pool's trades just before you: the pool's fee plus your own price impact, and anything that traded ahead of you in the same block.`,
+      `Your fill was ${pct(row.costPct)} worse than the pool's trades just before you: the pool's fee plus your own price impact, and anything that traded ahead of you in the same block.`,
     );
     if (used !== null && allowed !== null) {
-      out.push(`Your app's quote already expected it: the fill used ${bpsToPct(used)} of your ${bpsToPct(allowed)} limit, so a tighter limit wouldn't have changed it. Smaller orders move the price less.`);
+      out.push(`Your app's quote already expected it: the fill used ${bpsToPct(used)} of your ${bpsToPct(allowed)} limit, so a tighter limit wouldn't have made it cheaper. Smaller orders move the price less.`);
     } else {
       out.push("Smaller orders move the price less.");
     }
   } else if (row.costPct !== null) {
-    out.push(`Close to the market: ${pct(row.costPct)} covers the pool's fee and your price impact.`);
+    out.push(`${pct(row.costPct)} worse than the pool's trades just before you, under the ${HIGH_IMPACT_PCT}% where Undertow flags a swap as moving the price.`);
   }
   if (allowed !== null && allowed >= LOOSE_BPS && !row.sandwich) {
     out.push(`Your ${bpsToPct(allowed)} limit left up to ${usd((row.volumeUsd * allowed) / 10_000)} of this swap open to bots.`);
