@@ -605,7 +605,7 @@ export default function Undertow({ initialWallet, recorded }: { initialWallet?: 
             <button className="linklike" type="button" onClick={() => run(EXAMPLE_WALLET)} disabled={loading}>
               Try an example wallet
             </button>
-            {" "}or <Link href="/example/sandwich">see a sandwich it caught</Link>
+            {" "}or <Link className="linklike" href="/example/sandwich">see a sandwich it caught</Link>
           </p>
         </section>
       </div>
