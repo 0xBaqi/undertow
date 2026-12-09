@@ -303,6 +303,12 @@ a { color: inherit; }
 .worst .tx { color: var(--kelp); font-size: 0.875rem; margin-top: auto; padding-top: 0.25rem; }
 @media (max-width: 800px) { .worst ol { grid-template-columns: 1fr; gap: 1.5rem; } }
 
+/* Sandwich check */
+.sandwich-check { margin: 2rem 0 0; display: flex; gap: 0.75rem; align-items: flex-start; max-width: 58rem; }
+.sandwich-check p { margin: 0; color: var(--kelp); font-size: 0.9375rem; line-height: 1.5; }
+.sandwich-check b { color: var(--foam); font-weight: 600; }
+.sandwich-check svg { flex: none; margin-top: 0.2rem; }
+
 /* Flags */
 .flags { display: flex; flex-wrap: wrap; gap: 1.5rem; margin: 3.5rem 0 1rem; color: var(--kelp); }
 .flags span { display: inline-flex; align-items: center; gap: 0.5rem; }

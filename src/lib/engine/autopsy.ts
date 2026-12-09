@@ -4,7 +4,7 @@
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
 import { findRouterQuote, type RouterQuote, type RouterSource } from "./routers";
-import { HIGH_IMPACT_PCT, MIN_MEASURED } from "./thresholds";
+import { HIGH_IMPACT_PCT, MIN_MEASURED, MIN_SUGGEST_BPS } from "./thresholds";
 import { findPumpSwap, limitPrice, mintDecimals } from "./pumpswap";
 import { costVsMarket, marketReference, quoteUsd, type MarketReference } from "./market";
 import { detectSandwich, type Sandwich } from "./sandwich";
@@ -46,6 +46,11 @@ export type TradeAutopsy = {
   /** false when a relayer or app paid the network fee for the trader */
   feePaidByTrader: boolean;
   sandwich: Sandwich | null;
+  /**
+   * Whether the sandwich check could run, and whether anyone else traded this pool in the same
+   * block (the only case where a sandwich is possible). Missing on reports cached before it existed.
+   */
+  sandwichCheck?: { checked: boolean; sharedBlock: boolean };
   cause: Cause;
 };
 
@@ -188,6 +193,10 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
   const paidByTrader = !!txc && txc.signer === trader;
   const costs = txc && primary && paidByTrader ? txc : { networkFeeLamports: 0, tipLamports: 0, failed: !!txc?.failed };
   const sandwich = detectSandwich(trade, poolTrades, blockOrder);
+  // Checked = the pool's trades came back, and when others traded in the same block, the block
+  // order did too (without it a wrap can't be confirmed either way).
+  const sharedBlock = poolTrades.some((t) => t.attributes.block_number === a.block_number && t.attributes.tx_from_address !== a.tx_from_address);
+  const sandwichCheck = { checked: poolTrades.length > 0 && (!sharedBlock || !!blockOrder), sharedBlock };
 
   let cause: Cause = "CLEAN";
   if (costs.failed) cause = "FAILED";
@@ -217,6 +226,7 @@ export function autopsyTrade({ trade, poolTrades, tx, blockOrder, solUsd, leg }:
     tipUsd: (costs.tipLamports / 1e9) * sol,
     feePaidByTrader: paidByTrader,
     sandwich,
+    sandwichCheck,
     cause,
   };
 }
@@ -238,6 +248,8 @@ export type WalletSummary = {
   tipsUsd: number;
   totalCostUsd: number;
   sandwichedCount: number;
+  /** per transaction: sandwich check ran on every leg; shared a block with other traders; wrapped but failed a check */
+  sandwichCheck: { checked: number; sharedBlock: number; nearMisses: number };
   causes: Record<Cause, number>;
   /**
    * How much of these swaps the slippage limits left open: size × allowed slippage, the most a bot
@@ -320,7 +332,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
   const p90 = pct(usedClean, 0.9);
   // Round up to the next 50 bps, never below 50 bps (0.5%).
   const typicalAllowedBps = pct(allowed, 0.5);
-  const raw = p90 === null || usedClean.length < MIN_MEASURED ? null : Math.max(50, Math.ceil((p90 * 1.5) / 50) * 50);
+  const raw = p90 === null || usedClean.length < MIN_MEASURED ? null : Math.max(MIN_SUGGEST_BPS, Math.ceil((p90 * 1.5) / 50) * 50);
   // Only a setting tighter than what the user already allows is advice.
   const suggested = raw !== null && (typicalAllowedBps === null || raw < typicalAllowedBps) ? raw : null;
 
@@ -333,6 +345,15 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
       measured++;
       if (l.usedBps <= suggested) wouldFill++;
     }
+  }
+
+  // Sandwich check per transaction: checked only if every leg was; a near miss is a wrap by one
+  // wallet in matching size that failed block order or profit, so it isn't counted as a sandwich.
+  const unchecked = new Set<string>(), shared = new Set<string>(), near = new Set<string>();
+  for (const t of autopsies) {
+    if (!t.sandwichCheck?.checked) unchecked.add(t.tx);
+    if (t.sandwichCheck?.sharedBlock) shared.add(t.tx);
+    if (t.sandwich && !t.sandwich.confirmed) near.add(t.tx);
   }
 
   return {
@@ -349,6 +370,7 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     // Can be negative: a wallet whose fills beat the market by more than it paid in fees.
     totalCostUsd: marketCostUsd + sandwichCostUsd + feesUsd + tipsUsd,
     sandwichedCount: causes.SANDWICHED, // transactions, not legs
+    sandwichCheck: { checked: txVolume.size - unchecked.size, sharedBlock: shared.size, nearMisses: near.size },
     causes,
     exposure: { swaps: limited.length, atLimitUsd, atSuggestedUsd: suggested === null ? null : atSuggestedUsd, measured, wouldFill },
     slippage: { typicalAllowedBps, p90UsedBps: p90, suggestedBps: suggested, measured: usedClean.length },

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
 import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, whyFill, worstFills, type Row } from "@/lib/present";
-import { MIN_MEASURED } from "@/lib/engine/thresholds";
+import { MIN_MEASURED, MIN_SUGGEST_BPS } from "@/lib/engine/thresholds";
 
 const EXAMPLE_WALLET = "FxBt9B1qwLAkakZNN3sutqv1pGerxEUTRohZ53q8Zgrj";
 
@@ -124,6 +124,7 @@ const WIDE_OPEN_BPS = 1000; // 10%, the engine's "loose slippage" line
 // Fast tokens move between the quote and the swap landing, so some wallets genuinely need a wide setting.
 const FAST_MARKET_BPS = 500;
 
+
 function Fix({ data }: { data: WalletAnalysis }) {
   const { typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggest } = data.summary.slippage;
   // undefined on reports cached before the count existed: fall back to whether a setting was suggested
@@ -145,6 +146,12 @@ function Fix({ data }: { data: WalletAnalysis }) {
         <p>
           You usually allow <b>{bpsToPct(allowed)}</b>. {neededLine}
         </p>
+        {suggest === MIN_SUGGEST_BPS && used * 1.5 < MIN_SUGGEST_BPS && (
+          <p>
+            That&apos;s the lowest setting Undertow suggests, not a measured best: your fills needed far less, but a much tighter limit makes swaps fail on
+            ordinary price ticks.
+          </p>
+        )}
         {used >= FAST_MARKET_BPS && (
           <p>
             Fills that needed this much were in fast-moving tokens: the price moved between your app&apos;s quote and the swap landing. Going much tighter
@@ -306,6 +313,46 @@ function WorstFills({ rows, tokens }: { rows: Row[]; tokens: WalletAnalysis["tok
   );
 }
 
+/**
+ * Says the sandwich check ran, even when it found nothing: "none found" is only evidence when the
+ * page shows what was checked and where a sandwich was possible at all.
+ */
+function SandwichCheck({ data }: { data: WalletAnalysis }) {
+  const s = data.summary;
+  const c = s.sandwichCheck; // missing on reports cached before it existed
+  if (!c) return null;
+  const n = s.trades;
+  const unchecked = n - c.checked;
+  return (
+    <section className="sandwich-check" aria-label="Sandwich check">
+      <Pennant color={s.sandwichedCount ? "var(--flag-red)" : "var(--flag-green)"} />
+      <p>
+        <b>Sandwich check.</b>{" "}
+        {s.sandwichedCount ? (
+          <>
+            {s.sandwichedCount} of {n} swaps were sandwiched: one wallet bought just before and sold just after in the same block, taking about{" "}
+            {usd(s.sandwichCostUsd)} from them.
+          </>
+        ) : c.sharedBlock === 0 ? (
+          <>
+            {c.checked} of {n} swaps checked. None shared its block with another trader in the same pool, so none could have been sandwiched.
+          </>
+        ) : (
+          <>
+            {c.checked} of {n} swaps checked. {c.sharedBlock} shared {c.sharedBlock === 1 ? "its" : "their"} block with other traders; none was wrapped by one
+            wallet buying before and selling after.
+          </>
+        )}
+        {c.nearMisses > 0 && (
+          <> {c.nearMisses === 1 ? "One came" : `${c.nearMisses} came`} close but failed a check (block order, size or bot profit), so it isn&apos;t counted.</>
+        )}
+        {unchecked > 0 && <> {unchecked} couldn&apos;t be checked: the pool&apos;s trades or the block order weren&apos;t available.</>}{" "}
+        <span className="k">Same-block sandwiches, as Solscan defines them.</span>
+      </p>
+    </section>
+  );
+}
+
 function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
   // Tokens in the order they appear in the swaps, riskiest first.
   const seen = [...new Set(rows.map(riskToken))].filter((m) => data.risk?.[m]);
@@ -415,6 +462,7 @@ function ReportView({ data }: { data: Report }) {
       </div>
 
       <WorstFills rows={rows} tokens={data.tokens} />
+      <SandwichCheck data={data} />
 
       <div className="reading">
         <Sounding data={data} />

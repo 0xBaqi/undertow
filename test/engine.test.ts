@@ -320,6 +320,27 @@ describe("sandwich loss in the totals (real BAG slot)", () => {
     expect(one.totalCostUsd).toBeCloseTo(one.sandwichCostUsd + one.feesUsd + one.tipsUsd, 9);
     expect(one.marketCostUsd).toBe(0);
   });
+
+  it("reports the check itself: a real sandwich counts as checked, shared-block and confirmed", () => {
+    const victim = fx.trades.find((t) => detectSandwich(t, fx.trades, fx.order)?.confirmed)!;
+    const r = autopsyTrade({ trade: victim, poolTrades: fx.trades, tx: null, blockOrder: fx.order });
+    expect(r.sandwichCheck).toEqual({ checked: true, sharedBlock: true });
+    expect(summarize([r]).sandwichCheck).toEqual({ checked: 1, sharedBlock: 1, nearMisses: 0 });
+    expect(summarize([r]).sandwichedCount).toBe(1);
+  });
+
+  it("without the block order a shared block can't be ruled in or out, so it isn't counted as checked", () => {
+    const victim = fx.trades.find((t) => detectSandwich(t, fx.trades, fx.order)?.confirmed)!;
+    const r = autopsyTrade({ trade: victim, poolTrades: fx.trades, tx: null });
+    expect(r.sandwichCheck).toEqual({ checked: false, sharedBlock: true });
+    expect(summarize([r]).sandwichCheck.checked).toBe(0);
+  });
+
+  it("a swap whose pool trades didn't come back is unchecked; one alone in its block is checked", () => {
+    const t = fx.trades[0];
+    expect(autopsyTrade({ trade: t, poolTrades: [], tx: null }).sandwichCheck).toEqual({ checked: false, sharedBlock: false });
+    expect(autopsyTrade({ trade: t, poolTrades: [t], tx: null }).sandwichCheck).toEqual({ checked: true, sharedBlock: false });
+  });
 });
 
 describe("market cost in the totals", () => {
