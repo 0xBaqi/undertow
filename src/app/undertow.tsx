@@ -323,6 +323,10 @@ function SandwichCheck({ data }: { data: WalletAnalysis }) {
   if (!c) return null;
   const n = s.trades;
   const unchecked = n - c.checked;
+  // The evidence for each confirmed sandwich: where the bot's trades and the swap sat in the block.
+  const proofs = [
+    ...new Map(data.trades.filter((t) => t.cause === "SANDWICHED" && t.sandwich?.confirmed && t.sandwich.positions).map((t) => [t.tx, t])).values(),
+  ].slice(0, 3);
   return (
     <section className="sandwich-check" aria-label="Sandwich check">
       <Pennant color={s.sandwichedCount ? "var(--flag-red)" : "var(--flag-green)"} />
@@ -330,8 +334,17 @@ function SandwichCheck({ data }: { data: WalletAnalysis }) {
         <b>Sandwich check.</b>{" "}
         {s.sandwichedCount ? (
           <>
-            {s.sandwichedCount} of {n} swaps were sandwiched: one wallet bought just before and sold just after in the same block, taking about{" "}
-            {usd(s.sandwichCostUsd)} from them.
+            {s.sandwichedCount} of {n} swaps {s.sandwichedCount === 1 ? "was" : "were"} sandwiched: one wallet traded just before and just after in the
+            same block, taking about {usd(s.sandwichCostUsd)}.
+            {proofs.map((t) => (
+              <span className="proof" key={t.tx}>
+                {" "}Bot {t.sandwich!.attacker.slice(0, 6)}… at #{t.sandwich!.positions!.front} and #{t.sandwich!.positions!.back} in block{" "}
+                {t.slot.toLocaleString("en-US")}, the swap at #{t.sandwich!.positions!.user}:{" "}
+                <a href={`https://solscan.io/tx/${t.sandwich!.frontRunTx}`} target="_blank" rel="noreferrer">bot&apos;s first trade</a>,{" "}
+                <a href={`https://solscan.io/tx/${t.tx}`} target="_blank" rel="noreferrer">the swap</a>,{" "}
+                <a href={`https://solscan.io/tx/${t.sandwich!.backRunTx}`} target="_blank" rel="noreferrer">bot&apos;s second trade</a>.
+              </span>
+            ))}
           </>
         ) : c.sharedBlock === 0 ? (
           <>
