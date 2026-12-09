@@ -20,6 +20,8 @@ Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-ta
 
 ![Slippage panel: the limit the wallet allowed, what its fills needed, and the room left to bots](docs/screenshots/slippage.png)
 
+Every report also says what the sandwich check covered: how many swaps were checked, how many shared their block with other traders (the only ones that could be sandwiched), and any that came close but failed a check. Same-block sandwiches are now rare on Solana: a scan of the latest trades in 114 busy pools on 9 Dec 2026 found none, so "none found" is the usual result, and the page shows the check behind it.
+
 **4. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, how much of its slippage limit it used, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
 
 ![Swap list with per-swap cost vs market and slippage limit](docs/screenshots/swaps-top.png)
@@ -80,6 +82,8 @@ The track asks whether the numbers are right, so Undertow is audited against sou
 | OKX and DFlow limits: our byte offsets vs a full decode with each program's on-chain IDL (28 real transactions, 7 instruction variants) | exact match, in the test suite |
 | OKX and DFlow swaps: amount received ≥ decoded minimum (48 successful swaps) | 0 violations |
 | Slippage used vs the wallet's on-chain balance change (9 router swaps from 3 wallets) | 9 / 9 match |
+| Sandwich detector on a real recorded sandwich (BAG pool, slot 476441129) | confirmed, loss split across its victims, in the test suite |
+| Sandwich detector on a real busy market maker trading around a user (slot 476412044) | correctly not a sandwich, in the test suite |
 
 Bugs found this way and fixed, each regression-tested with the real transaction:
 
@@ -94,6 +98,7 @@ Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]
 ## Known limits
 
 - Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
+- The suggested slippage never goes below 0.5%, however little the fills needed; the page says when a suggestion sits at that floor.
 - Trades earlier in the same slot aren't in the reference, so a big trade just ahead of you in the same block can make a fill look better or worse than it was.
 - In fast memecoins a good share of swaps go unpriced (the price moved too much in the minute before). The page states how many.
 - Slippage limits are read for Jupiter, OKX, DFlow and PumpSwap. Routers that don't publish their instruction layout (some trading apps' own programs) show "limit set in app" rather than a guess.
@@ -109,7 +114,7 @@ git clone https://github.com/0xBaqi/undertow.git
 cd undertow
 npm install
 cp .env.example .env.local     # then fill in the keys below
-npm test                       # 69 tests on real recorded Solana data, no keys needed
+npm test                       # 72 tests on real recorded Solana data, no keys needed
 npm run dev                    # http://localhost:3000
 ```
 
