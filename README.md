@@ -6,6 +6,8 @@ Paste a Solana wallet. Undertow takes its latest 20 swaps from the last 7 days a
 
 **Live: [undertow.baronal.xyz](https://undertow.baronal.xyz)** (press "Try an example wallet" if you don't have one handy)
 
+**Demo video (2:52): [youtu.be/arxonRHppos](https://youtu.be/arxonRHppos)**
+
 Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-tail) (CoinGecko API × Superteam), Trading & Financial Markets track. Built from scratch during the event: the first commit is on 1 Dec 2026 and the full history is public.
 
 ![Undertow report: net cost vs the market and the wallet's three worst fills, each with why](docs/screenshots/report.png)
