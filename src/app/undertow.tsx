@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
 import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, whyFill, worstFills, type Row } from "@/lib/present";
 import { MIN_MEASURED, MIN_SUGGEST_BPS } from "@/lib/engine/thresholds";
@@ -418,7 +418,7 @@ function TokenRisks({ data, rows }: { data: Report; rows: Row[] }) {
   );
 }
 
-function ReportView({ data }: { data: Report }) {
+function ReportView({ data, recorded = false }: { data: Report; recorded?: boolean }) {
   const s = data.summary;
   const rows = useMemo(() => rowsByTx(data.trades), [data.trades]);
   const flags = flagCounts(rows);
@@ -481,6 +481,12 @@ function ReportView({ data }: { data: Report }) {
 
       <TokenRisks data={data} rows={rows} />
 
+      {recorded ? (
+        <p className="share">
+          <Link href={`/r/${data.wallet}`}>Check this wallet now</Link>
+          <span className="k"> Its live report covers the last 7 days, so it has changed since this was recorded.</span>
+        </p>
+      ) : (
       <div className="share">
         <button
           className="linklike"
@@ -497,18 +503,25 @@ function ReportView({ data }: { data: Report }) {
         </a>
         <a href={`https://solscan.io/account/${data.wallet}`} target="_blank" rel="noreferrer">View wallet on Solscan</a>
       </div>
+      )}
     </article>
   );
 }
 
-export default function Undertow({ initialWallet }: { initialWallet?: string }) {
-  const [input, setInput] = useState("");
-  const [state, setState] = useState<State>({ kind: "idle" });
+/** A saved report, shown as it was on the day, with a banner saying so (see /example/sandwich). */
+export type Recorded = { data: Report; recordedAt: string; note: ReactNode };
+
+export default function Undertow({ initialWallet, recorded }: { initialWallet?: string; recorded?: Recorded }) {
+  const [input, setInput] = useState(recorded?.data.wallet ?? "");
+  const [state, setState] = useState<State>(recorded ? { kind: "done", data: recorded.data } : { kind: "idle" });
+  // Stays a recorded view until the visitor runs a live check.
+  const [showRecorded, setShowRecorded] = useState(!!recorded);
 
   const run = useCallback(async (wallet: string) => {
     const w = wallet.trim();
     if (!w) return;
     setInput(w);
+    setShowRecorded(false);
     setState({ kind: "loading", wallet: w });
     // Every report has its own address, so a copied link opens straight to it.
     const keep = window.location.pathname === `/r/${w}` ? window.location.search : "";
@@ -579,6 +592,7 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
             <button className="linklike" type="button" onClick={() => run(EXAMPLE_WALLET)} disabled={loading}>
               Try an example wallet
             </button>
+            {" "}or <Link href="/example/sandwich">see a sandwich it caught</Link>
           </p>
         </section>
       </div>
@@ -596,7 +610,12 @@ export default function Undertow({ initialWallet }: { initialWallet?: string }) 
             <strong>{state.message}</strong>
           </p>
         )}
-        {state.kind === "done" && <ReportView data={state.data} />}
+        {state.kind === "done" && showRecorded && recorded && (
+          <p className="status recorded" role="note">
+            <strong>Recorded report, {recorded.recordedAt}.</strong> {recorded.note}
+          </p>
+        )}
+        {state.kind === "done" && <ReportView data={state.data} recorded={showRecorded} />}
 
         <section className="how" id="how" aria-labelledby="how-h">
           <h2 id="how-h">How it works</h2>

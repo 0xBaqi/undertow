@@ -204,6 +204,8 @@ a { color: inherit; }
 }
 .status strong { color: var(--foam); font-weight: 600; }
 .status.error strong { color: var(--flag-red); }
+.status.recorded { border-left: 3px solid var(--flag-yellow, #f2c14e); padding-left: 1rem; margin-bottom: 2rem; }
+.status.recorded a { color: var(--foam); }
 
 /* Verdict: the answer as a sentence with the number inside it */
 .verdict p { margin: 0; }

@@ -3,6 +3,7 @@ import poolFixture from "./fixtures/pool-trades-claudia.json";
 import txFixture from "./fixtures/jupiter-txs.json";
 import blockFixture from "./fixtures/block-476334932-signatures.json";
 import falseSandwich from "./fixtures/false-sandwich-476412044.json";
+import pumpSandwich from "./fixtures/real-sandwich-pumpswap-479318472.json";
 import type { CgTrade } from "@/lib/sources/coingecko";
 import type { RpcTransaction } from "@/lib/sources/solana";
 import { findJupiterSwap } from "@/lib/engine/jupiter";
@@ -128,6 +129,33 @@ describe("sandwich detection", () => {
     const fx = falseSandwich as { trades: CgTrade[]; order: string[] };
     const victim = fx.trades.find((t) => t.attributes.tx_from_address.startsWith("3c44NV"))!;
     expect(detectSandwich(victim, fx.trades, fx.order)?.confirmed ?? false).toBe(false);
+  });
+});
+
+describe("real same-slot PumpSwap sandwich (9 Dec 2026, slot 479318472)", () => {
+  // Bot DefYnF… bought at #86, the victim 9wve9G… bought $238.51 at #156, the bot sold at #599.
+  // Three unrelated trades share the slot. Recorded from CoinGecko pool trades and Solana RPC.
+  const fx = pumpSandwich as unknown as { trades: CgTrade[]; order: string[]; victimTx: string; frontRunTx: string; backRunTx: string };
+  const victim = fx.trades.find((t) => t.attributes.tx_hash === fx.victimTx)!;
+
+  it("confirms it, with the exact front-run and back-run", () => {
+    const s = detectSandwich(victim, fx.trades, fx.order)!;
+    expect(s.confirmed).toBe(true);
+    expect(s.attacker.startsWith("DefYnF")).toBe(true);
+    expect(s.frontRunTx).toBe(fx.frontRunTx);
+    expect(s.backRunTx).toBe(fx.backRunTx);
+    expect(s.positions).toEqual({ front: 86, user: 156, back: 599 });
+    expect(s.attackerGainUsd!).toBeGreaterThan(2);
+    expect(s.attackerGainUsd!).toBeLessThan(2.6); // ≈ 0.0313 SOL, as measured independently from the transactions
+  });
+
+  it("flags the swap as sandwiched in the report, checked, and nobody else in the slot", () => {
+    const r = autopsyTrade({ trade: victim, poolTrades: fx.trades, tx: null, blockOrder: fx.order });
+    expect(r.cause).toBe("SANDWICHED");
+    expect(r.sandwichCheck).toEqual({ checked: true, sharedBlock: true });
+    for (const other of fx.trades.filter((t) => t !== victim && t.attributes.tx_from_address !== r.sandwich!.attacker)) {
+      expect(detectSandwich(other, fx.trades, fx.order)?.confirmed ?? false, other.attributes.tx_hash).toBe(false);
+    }
   });
 });
 

@@ -20,7 +20,7 @@ Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-ta
 
 ![Slippage panel: the limit the wallet allowed, what its fills needed, and the room left to bots](docs/screenshots/slippage.png)
 
-Every report also says what the sandwich check covered: how many swaps were checked, how many shared their block with other traders (the only ones that could be sandwiched), and any that came close but failed a check. Same-block sandwiches are now rare on Solana: a scan of the latest trades in 114 busy pools on 9 Dec 2026 found none, so "none found" is the usual result, and the page shows the check behind it.
+Every report also says what the sandwich check covered: how many swaps were checked, how many shared their block with other traders (the only ones that could be sandwiched), and any that came close but failed a check. Same-block sandwiches are now rare on Solana: a scan of the latest trades in 114 busy pools on 9 Dec 2026 found none, so "none found" is the usual result, and the page shows the check behind it. [A recorded report](https://undertow.baronal.xyz/example/sandwich) shows a real one it caught on 9 Dec 2026.
 
 **4. Every swap, with its cause.** Each row shows the swap's size, its fill against the market, how much of its slippage limit it used, and a link to Solscan. Rows are flagged calm, loose slippage, or moved the price / sandwiched.
 
@@ -84,6 +84,7 @@ The track asks whether the numbers are right, so Undertow is audited against sou
 | Slippage used vs the wallet's on-chain balance change (9 router swaps from 3 wallets) | 9 / 9 match |
 | Sandwich detector on a real recorded sandwich (BAG pool, slot 476441129) | confirmed, loss split across its victims, in the test suite |
 | Sandwich detector on a real busy market maker trading around a user (slot 476412044) | correctly not a sandwich, in the test suite |
+| Sandwich detector on a real PumpSwap sandwich from 9 Dec 2026 (slot 479318472, bot at #86 and #599 around the victim at #156) | confirmed with the exact front-run and back-run; bot gain ≈ $2.28, matching ~0.0313 SOL measured from the transactions; in the test suite and [as a recorded report](https://undertow.baronal.xyz/example/sandwich) |
 
 Bugs found this way and fixed, each regression-tested with the real transaction:
 
@@ -114,7 +115,7 @@ git clone https://github.com/0xBaqi/undertow.git
 cd undertow
 npm install
 cp .env.example .env.local     # then fill in the keys below
-npm test                       # 72 tests on real recorded Solana data, no keys needed
+npm test                       # 74 tests on real recorded Solana data, no keys needed
 npm run dev                    # http://localhost:3000
 ```
 
