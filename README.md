@@ -4,7 +4,7 @@
 
 Paste a Solana wallet. Undertow takes its latest 20 swaps from the last 7 days and prices each fill against the trades in the same pool just before it. It shows what the wallet paid on top of the market, which swaps were worst and why, how much room the slippage limits left for bots, the setting the fills actually needed, any confirmed sandwiches, and risk flags on the tokens traded. It only reads public data: no wallet connection and no sign-in.
 
-**Live: [undertow.baronal.xyz](https://undertow.baronal.xyz)** (press "Try an example wallet" if you don't have one handy)
+**Live: [undertow.baronal.xyz](https://undertow.baronal.xyz)** ([example report](https://undertow.baronal.xyz/example) if you don't have a wallet handy)
 
 **Demo video (2:52): [youtu.be/arxonRHppos](https://youtu.be/arxonRHppos)**
 
@@ -14,7 +14,7 @@ Built for the [Long Tail hackathon](https://superteam.fun/earn/hackathon/long-ta
 
 ## What you get
 
-**1. One number, with what's behind it.** The net cost of the latest swaps compared with the market, the real date range, and how many swaps could be priced. Better-than-market fills are netted against worse ones, so a wallet can come out ahead.
+**1. One number, with what's behind it.** The net cost of the latest swaps compared with the market, the real date range, and how many swaps could be priced. Better-than-market fills are netted against worse ones, so a wallet can come out ahead. The percentage covers only the swaps that could be priced, and the page says why the others couldn't be.
 
 **2. The worst fills, and why.** The three swaps that cost the most against the market, each with what the numbers say about it: how far the fill was from the pool's trades just before it, whether the price moved between the app's quote and the swap landing, whether the limit could have mattered, and how much a loose limit left open to bots. A limit is only discussed where it was read.
 
@@ -65,7 +65,7 @@ Anomalous trades are requested explicitly (`include_anomalous=true`). CoinGecko 
 Engine rules that keep the numbers honest:
 
 - **The trader is CoinGecko's `tx_from_address`**, not whoever paid the fee. Fees and tips count only when the trader paid them (gasless apps and relayers often pay instead).
-- **A swap is priced only against a trustworthy reference:** at least 3 earlier trades, the oldest within 60 s, all within 6% of each other. The rule looks only at the reference, never at the result, so it can't push totals either way. Swaps that fail the rule count only their fees, and the page says how many could be priced.
+- **A swap is priced only against a trustworthy reference:** at least 3 earlier trades, the oldest within 60 s, all within 6% of each other. The rule looks only at the reference, never at the result, so it can't push totals either way. Swaps that fail the rule count only their fees, and stay out of the cost percentage on both sides: their cost is unknown, so counting their volume would make the total look cheaper than it was.
 - **"Slippage used" is the router's quote vs the recorded output.** A value above the allowed limit means the output went somewhere it can't be attributed to, so it's never shown. A split route that rejoins counts every branch; legs that end in different tokens are skipped.
 - **The user's limit is the outermost router's.** DFlow and others can call Jupiter internally with a limit they chose; that inner limit isn't the user's. A transaction with two router swaps side by side reads no limit, because the CoinGecko trade could belong to either.
 - **Advice compares like with like:** "needed" and "allowed" come from the same swaps (the ones with a readable limit). A suggested setting is only shown when it's tighter than the current one. A limit of 10% or more is never called "right".
@@ -94,6 +94,7 @@ Bugs found this way and fixed, each regression-tested with the real transaction:
 - Swap-and-send flows: slippage was measured on the trader's balance instead of the swap output.
 - Multi-hop routes whose CoinGecko legs end in two different tokens: these produced a fake "fills needed 97%", which led to telling a 100%-slippage wallet that its setting was fine.
 - Split routes that rejoin into the same token: only the first branch's output was counted, so a 0.7% fill read as 34% slippage used.
+- Unpriced swaps in the percentage (found 22 Dec 2026, after the hackathon): their volume was in the denominator while their cost wasn't counted, so the percentage read too low, 0.49% instead of 1.69% on one wallet. The page also blamed every unpriced swap on a fast-moving price, when most had too few recent trades.
 - DFlow routes that call Jupiter internally: the inner Jupiter limit, set by DFlow, was reported as the user's setting.
 
 Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]`
@@ -103,7 +104,7 @@ Run the audit on any wallets: `npx tsx scripts/audit.mts <wallet> [<wallet> ...]
 - Sandwiches spread across several slots ("wide" sandwiches) aren't detected; only Solscan's single-slot definition is.
 - The suggested slippage never goes below 0.5%, however little the fills needed; the page says when a suggestion sits at that floor.
 - Trades earlier in the same slot aren't in the reference, so a big trade just ahead of you in the same block can make a fill look better or worse than it was.
-- In fast memecoins a good share of swaps go unpriced (the price moved too much in the minute before). The page states how many.
+- Many swaps go unpriced in quiet pools, where there aren't 3 trades in the minute before. On 11 active wallets checked on 22 Dec 2026, between 2 and 18 of the latest 20 swaps could be priced. The page states how many, and why.
 - Slippage limits are read for Jupiter, OKX, DFlow and PumpSwap. Routers that don't publish their instruction layout (some trading apps' own programs) show "limit set in app" rather than a guess.
 - The report covers the latest 20 swaps from the last 7 days, which keeps each check around 15 s within the 60 s function limit. The verdict shows the real date range.
 - Token risk shows CoinGecko's data as reported. Holder concentration counts pools and exchanges as holders, so it's shown as context, not as a warning.
@@ -117,7 +118,7 @@ git clone https://github.com/0xBaqi/undertow.git
 cd undertow
 npm install
 cp .env.example .env.local     # then fill in the keys below
-npm test                       # 74 tests on real recorded Solana data, no keys needed
+npm test                       # 81 tests on real recorded Solana data, no keys needed
 npm run dev                    # http://localhost:3000
 ```
 
@@ -155,6 +156,7 @@ src/lib/engine/pumpswap.ts     PumpSwap limit price (buy / sell / buy_exact_quot
 src/lib/engine/market.ts       market reference and its quality gate
 src/lib/engine/sandwich.ts     single-slot sandwich detection and victim loss
 src/lib/engine/txcosts.ts      network fee, Jito tips, who paid
+src/lib/engine/pricing.ts      cost percentage, over the priced swaps only
 src/lib/engine/risk.ts         token risk
 src/lib/engine/autopsy.ts      per-swap autopsy and wallet summary
 src/lib/analyze.ts             pipeline (4 workers)

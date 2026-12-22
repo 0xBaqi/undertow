@@ -107,7 +107,8 @@ export function headline(s: Snapshot) {
 
 export function walletCard(s: Snapshot, headers?: Record<string, string>) {
   const h = headline(s);
-  const costPct = s.volumeUsd > 0 ? (s.totalCostUsd / s.volumeUsd) * 100 : 0;
+  // Older links don't say how much of the volume was priced, so their card leaves the percentage out.
+  const priced = s.pricedVolumeUsd !== null && s.pricedVolumeUsd > 0 && s.pricedCostUsd !== null ? { volume: s.pricedVolumeUsd, cost: s.pricedCostUsd } : null;
   // One line on the cause that matters most for this wallet, in the site's own words.
   const note =
     s.sandwiched > 0
@@ -141,8 +142,8 @@ export function walletCard(s: Snapshot, headers?: Record<string, string>) {
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", flexGrow: 1, gap: 30, padding: "0 80px 14px", fontSize: 28, color: C.kelp }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <div style={{ display: "flex" }}>
-              <span style={{ color: C.foam, fontWeight: 600, marginRight: 10 }}>{pct(costPct)}</span>
-              <span>{s.totalCostUsd >= 0 ? "on top of" : "under"} {usd(s.volumeUsd)} in swaps</span>
+              <span style={{ color: C.foam, fontWeight: 600, marginRight: 10 }}>{priced ? pct((priced.cost / priced.volume) * 100) : usd(s.volumeUsd)}</span>
+              <span>{priced ? `${priced.cost >= 0 ? "on top of" : "under"} ${usd(priced.volume)} in ${s.volumeUsd - priced.volume > 0.01 ? "priced swaps" : "swaps"}` : "in swaps"}</span>
             </div>
             {note ? <div style={{ display: "flex", color: C.foam, fontSize: 26 }}>{note}</div> : null}
           </div>

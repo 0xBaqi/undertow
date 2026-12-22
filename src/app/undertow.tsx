@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { WalletAnalysis } from "@/lib/analyze";
-import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, usd, whyFill, worstFills, type Row } from "@/lib/present";
+import { ago, AUTHORITY_TEXT, bpsToPct, dateSpan, describe, FLAG, flagCounts, pct, RISK_TEXT, riskToken, rowsByTx, symbols, UNPRICED_TEXT, unpricedNote, usd, whyFill, worstFills, type Row } from "@/lib/present";
+import { pricing } from "@/lib/engine/pricing";
 import { MIN_MEASURED, MIN_SUGGEST_BPS } from "@/lib/engine/thresholds";
 
-const EXAMPLE_WALLET = "FxBt9B1qwLAkakZNN3sutqv1pGerxEUTRohZ53q8Zgrj";
 
 type State =
   | { kind: "idle" }
@@ -59,7 +59,10 @@ function Surface({ moving }: { moving: boolean }) {
 
 function Sounding({ data }: { data: WalletAnalysis }) {
   const s = data.summary;
-  const vol = s.volumeUsd || 1;
+  const price = pricing(data.trades);
+  // Unpriced swaps have no known cost, so the scale is a share of the priced volume.
+  const vol = price.pricedVolumeUsd || s.volumeUsd || 1;
+  const base = price.pricedTrades < s.trades ? "priced volume" : "volume";
   const parts = [
     ...(s.sandwichCostUsd > 0 ? [{ label: "Sandwich attacks (est.)", usd: s.sandwichCostUsd, color: "var(--flag-red)" }] : []),
     // Older cached reports have only the net figure.
@@ -68,7 +71,6 @@ function Sounding({ data }: { data: WalletAnalysis }) {
     { label: "Priority tips", usd: s.tipsUsd, color: "var(--silt)" },
   ];
   const better = s.betterFillsUsd ?? 0;
-  const totalPct = (s.totalCostUsd / vol) * 100;
   // The shaft stacks what was paid; fit the scale to that so it fills most of the depth.
   const paidPct = (parts.reduce((a, p) => a + Math.max(0, p.usd), 0) / vol) * 100;
   const steps = [0.5, 1, 1.5, 2, 3, 5, 10, 20, 50];
@@ -77,7 +79,7 @@ function Sounding({ data }: { data: WalletAnalysis }) {
   const ticks = Array.from({ length: Math.round(maxPct / step) }, (_, i) => Number(((i + 1) * step).toFixed(2)));
   return (
     <div className="sounding">
-      <div className="scale" role="img" aria-label={`Total cost ${pct(totalPct)} of volume`}>
+      <div className="scale" role="img" aria-label={price.costPct === null ? "Fees only: no swap could be priced" : `Total cost ${pct(price.costPct)} of ${base}`}>
         {ticks.map((t) => (
           <div key={t} className="tick" style={{ top: `${(t / maxPct) * 100}%` }}>
             <span>{t}%</span>
@@ -107,7 +109,7 @@ function Sounding({ data }: { data: WalletAnalysis }) {
         )}
         <div className="total">
           <span />
-          <dt>{s.totalCostUsd >= 0 ? "Net cost" : "Net saving"}, {pct(totalPct)} of volume</dt>
+          <dt>{s.totalCostUsd >= 0 ? "Net cost" : "Net saving"}{price.costPct === null ? "" : `, ${pct(price.costPct)} of ${base}`}</dt>
           <dd>{usd(s.totalCostUsd)}</dd>
         </div>
       </dl>
@@ -436,7 +438,8 @@ function ReportView({ data, recorded = false }: { data: Report; recorded?: boole
   const rows = useMemo(() => rowsByTx(data.trades), [data.trades]);
   const flags = flagCounts(rows);
   const [copied, setCopied] = useState(false);
-  const costPct = s.volumeUsd > 0 ? (s.totalCostUsd / s.volumeUsd) * 100 : 0;
+  const price = pricing(data.trades);
+  const note = unpricedNote(rows);
   // The real dates covered: with a busy wallet the latest 20 swaps can span a day or two, not the week.
   const times = data.trades.map((t) => Date.parse(t.time)).filter(Number.isFinite);
   const span = times.length ? dateSpan(Math.min(...times), Math.max(...times)) : null;
@@ -464,13 +467,16 @@ function ReportView({ data, recorded = false }: { data: Report; recorded?: boole
         <p className="amount">{usd(s.totalCostUsd)}</p>
         <p className="lead">{s.totalCostUsd >= 0 ? "more than the market." : "better than the market, after fees."}</p>
         <p className="context">
-          That&apos;s <b>{pct(costPct)}</b> {s.totalCostUsd >= 0 ? "on top of" : "under"} <b>{usd(s.volumeUsd)}</b> in swaps
+          {price.costPct === null ? (
+            <>That&apos;s fees only, on <b>{usd(s.volumeUsd)}</b> in swaps</>
+          ) : (
+            <>
+              That&apos;s <b>{pct(price.costPct)}</b> {price.pricedCostUsd >= 0 ? "on top of" : "under"} <b>{usd(price.pricedVolumeUsd)}</b> in {note ? "priced swaps" : "swaps"}
+            </>
+          )}
           {span ? `, ${span}` : ""}
           {data.totalTradesInWindow > s.trades ? ` (your latest ${s.trades} of ${tradeCount(data.totalTradesInWindow)} in the last 7 days)` : ""}. Each swap is compared with what
-          the same pool was trading at just before you, using CoinGecko trade data
-          {s.pricedTrades !== undefined && s.pricedTrades < s.trades
-            ? `. ${s.pricedTrades} of ${s.trades} could be priced; for the rest the price was moving too fast to say, so they count only their fees.`
-            : "."}
+          the same pool was trading at just before you, using CoinGecko trade data.{note ? ` ${note}` : ""}
         </p>
       </div>
 
@@ -602,9 +608,7 @@ export default function Undertow({ initialWallet, recorded }: { initialWallet?: 
           </form>
           <p className="try">
             No wallet handy?{" "}
-            <button className="linklike" type="button" onClick={() => run(EXAMPLE_WALLET)} disabled={loading}>
-              Try an example wallet
-            </button>
+            <Link className="linklike" href="/example">See an example report</Link>
             {" "}or <Link className="linklike" href="/example/sandwich">see a sandwich it caught</Link>
           </p>
         </section>
@@ -663,8 +667,8 @@ export default function Undertow({ initialWallet, recorded }: { initialWallet?: 
           <div>
             <h3>What it can&apos;t see</h3>
             <p>
-              Sandwiches spread across several blocks aren&apos;t detected. When the price was moving too fast to say what the market was, a swap is left
-              out of the total instead of guessed. Routes through routers it doesn&apos;t decode show &ldquo;limit set in app&rdquo;.
+              Sandwiches spread across several blocks aren&apos;t detected. When there are too few recent trades, or the price was moving too fast to say what the
+              market was, a swap is left out of the percentage instead of guessed. Routes through routers it doesn&apos;t decode show &ldquo;limit set in app&rdquo;.
             </p>
           </div>
           <div>

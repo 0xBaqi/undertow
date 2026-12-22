@@ -1,6 +1,7 @@
 // Per-trade autopsy and wallet summary.
 // Every figure carries its inputs so the UI can show where it came from.
 
+import { pricing } from "./pricing";
 import type { CgTrade } from "../sources/coingecko";
 import type { RpcTransaction } from "../sources/solana";
 import { findRouterQuote, type RouterQuote, type RouterSource } from "./routers";
@@ -237,6 +238,9 @@ export type WalletSummary = {
   /** transactions whose fill could be priced (a trustworthy market reference, or a confirmed sandwich) */
   pricedTrades: number;
   volumeUsd: number;
+  /** volume of the priced transactions, and their cost as a % of it (see engine/pricing.ts); missing on reports recorded before 22 Dec 2026 */
+  pricedVolumeUsd?: number;
+  costPct?: number | null;
   /** net of worse and better fills: the market reference is noisy both ways, so both count */
   marketCostUsd: number;
   /** sum of fills worse than the market (>= 0) */
@@ -356,10 +360,13 @@ export function summarize(autopsies: TradeAutopsy[]): WalletSummary {
     if (t.sandwich && !t.sandwich.confirmed) near.add(t.tx);
   }
 
+  const price = pricing(autopsies);
   return {
     trades: txVolume.size,
     pricedTrades: priced.size,
     volumeUsd,
+    pricedVolumeUsd: price.pricedVolumeUsd,
+    costPct: price.costPct,
     marketCostUsd,
     worseFillsUsd,
     betterFillsUsd,
