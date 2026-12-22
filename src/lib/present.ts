@@ -41,6 +41,16 @@ export const UNPRICED_TEXT: Record<NonNullable<Row["unpriced"]>, string> = {
   moving: "Price moving too fast to compare",
 };
 
+/** The unpriced swaps in one sentence, giving the reasons the rows give. Empty when all were priced. */
+export function unpricedNote(rows: Row[]): string {
+  const missing = rows.filter((r) => r.costUsd === null);
+  if (!missing.length) return "";
+  const reasons = [...new Set(missing.map((r) => UNPRICED_TEXT[r.unpriced ?? "no-trades"]))].map((t) => t[0].toLowerCase() + t.slice(1));
+  const why = reasons.length > 1 ? `${reasons.slice(0, -1).join(", ")} or ${reasons[reasons.length - 1]}` : reasons[0];
+  const n = missing.length;
+  return `${n} of ${rows.length} couldn't be priced (${why}), so ${n === 1 ? "it's" : "they're"} left out of that percentage and only ${n === 1 ? "its" : "their"} fees are counted.`;
+}
+
 const WORST: Cause[] = ["SANDWICHED", "FAILED", "HIGH_IMPACT", "LOOSE_SLIPPAGE", "CLEAN"];
 
 /**

@@ -9,6 +9,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { WalletAnalysis } from "./analyze";
+import { pricing } from "./engine/pricing";
 import { flagCounts, rowsByTx } from "./present";
 
 export type Snapshot = {
@@ -30,6 +31,9 @@ export type Snapshot = {
   /** slippage exposure (see WalletSummary.exposure); null on older tokens */
   exposedUsd: number | null;
   exposedAtSuggestedUsd: number | null;
+  /** the priced swaps' volume and cost, which the percentage is worked out from; null on older tokens */
+  pricedVolumeUsd: number | null;
+  pricedCostUsd: number | null;
 };
 
 const VERSION = 1;
@@ -51,6 +55,7 @@ export function snapshotOf(data: WalletAnalysis): Snapshot | null {
   const s = data.summary;
   if (!s.trades) return null;
   const flags = flagCounts(rowsByTx(data.trades));
+  const price = pricing(data.trades);
   return {
     wallet: data.wallet,
     at: Math.floor(Date.parse(data.to) / 1000),
@@ -65,6 +70,8 @@ export function snapshotOf(data: WalletAnalysis): Snapshot | null {
     suggestedBps: s.slippage.suggestedBps,
     exposedUsd: s.exposure.swaps > 0 ? s.exposure.atLimitUsd : null,
     exposedAtSuggestedUsd: s.exposure.swaps > 0 ? s.exposure.atSuggestedUsd : null,
+    pricedVolumeUsd: price.pricedVolumeUsd,
+    pricedCostUsd: price.pricedCostUsd,
   };
 }
 
@@ -81,6 +88,8 @@ export function encodeSnapshot(snap: Snapshot | null): string | null {
         // appended fields: tokens made before them still decode
         snap.exposedUsd === null ? null : cents(snap.exposedUsd),
         snap.exposedAtSuggestedUsd === null ? null : cents(snap.exposedAtSuggestedUsd),
+        snap.pricedVolumeUsd === null ? null : cents(snap.pricedVolumeUsd),
+        snap.pricedCostUsd === null ? null : cents(snap.pricedCostUsd),
       ]),
     ),
   );
@@ -99,12 +108,13 @@ export function decodeSnapshot(token: string | null | undefined, wallet: string)
   try {
     const a = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     if (!Array.isArray(a) || a[0] !== VERSION || a[1] !== wallet) return null;
-    const [, w, at, trades, vol, total, sand, sandwiched, calm, caution, hazard, allowed, used, suggested, exposed, exposedSug] = a;
+    const [, w, at, trades, vol, total, sand, sandwiched, calm, caution, hazard, allowed, used, suggested, exposed, exposedSug, pricedVol, pricedCost] = a;
     const money = (v: unknown) => (typeof v === "number" ? v / 100 : null);
     return {
       wallet: w, at, trades, volumeUsd: vol / 100, totalCostUsd: total / 100, sandwichCostUsd: sand / 100,
       sandwiched, calm, caution, hazard, typicalAllowedBps: allowed, p90UsedBps: used, suggestedBps: suggested,
       exposedUsd: money(exposed), exposedAtSuggestedUsd: money(exposedSug),
+      pricedVolumeUsd: money(pricedVol), pricedCostUsd: money(pricedCost),
     };
   } catch {
     return null;
